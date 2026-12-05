@@ -404,7 +404,8 @@ export function createGrainSiloPBR(
 }
 
 /**
- * Multi-pane black-steel industrial window facade texture (albedo + emissive mask).
+ * Multi-pane black-steel industrial window facade texture with realistic interior depth,
+ * warm pendant lamp gradient, mullions, and diagonal glass sky reflection.
  */
 export function createIndustrialWindowTexture(arched = false, warmHex = '#ffcf70'): {
   map: THREE.CanvasTexture;
@@ -421,59 +422,89 @@ export function createIndustrialWindowTexture(arched = false, warmHex = '#ffcf70
   em.height = size;
   const ectx = em.getContext('2d')!;
 
-  // Dark steel frame background
-  ctx.fillStyle = '#181c24';
+  // Dark weathered iron frame surround + stone sill at bottom
+  ctx.fillStyle = '#1e2229';
   ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#68645e';
+  ctx.fillRect(4, size - 16, size - 8, 12);
+
   ectx.fillStyle = '#000000';
   ectx.fillRect(0, 0, size, size);
 
-  const drawGlassArea = (c: CanvasRenderingContext2D, fill: string | CanvasGradient) => {
-    c.save();
+  const clipGlass = (c: CanvasRenderingContext2D) => {
     c.beginPath();
     if (arched) {
-      c.moveTo(14, size - 14);
-      c.lineTo(14, size * 0.42);
-      c.arc(size / 2, size * 0.42, size / 2 - 14, Math.PI, 0, false);
-      c.lineTo(size - 14, size - 14);
+      c.moveTo(16, size - 18);
+      c.lineTo(16, size * 0.42);
+      c.arc(size / 2, size * 0.42, size / 2 - 16, Math.PI, 0, false);
+      c.lineTo(size - 16, size - 18);
       c.closePath();
     } else {
-      c.rect(12, 12, size - 24, size - 24);
+      c.rect(16, 16, size - 32, size - 34);
     }
-    c.fillStyle = fill;
-    c.fill();
-    c.restore();
+    c.clip();
   };
 
-  // Daytime tinted reflective glass with warm interior hint
-  const glassGrad = ctx.createLinearGradient(0, 0, 0, size);
-  glassGrad.addColorStop(0, '#3a4f66');
-  glassGrad.addColorStop(0.55, '#544a42');
-  glassGrad.addColorStop(1, '#785a3a');
-  drawGlassArea(ctx, glassGrad);
+  // Daytime realistic dark-tinted glass with warm room depth & subtle diagonal reflection
+  ctx.save();
+  clipGlass(ctx);
+  const roomGrad = ctx.createLinearGradient(0, 16, 0, size - 18);
+  roomGrad.addColorStop(0, '#1f2937');
+  roomGrad.addColorStop(0.38, '#3b2f28');
+  roomGrad.addColorStop(0.75, '#6b4c35');
+  roomGrad.addColorStop(1, '#29221e');
+  ctx.fillStyle = roomGrad;
+  ctx.fillRect(0, 0, size, size);
 
-  // Nighttime warm cozy glow mask
-  const glowGrad = ectx.createLinearGradient(0, 0, 0, size);
-  glowGrad.addColorStop(0, '#ffae42');
-  glowGrad.addColorStop(0.6, warmHex);
-  glowGrad.addColorStop(1, '#ffe4a8');
-  drawGlassArea(ectx, glowGrad);
+  // Interior warm pendant lamp halo
+  const lampHalo = ctx.createRadialGradient(size * 0.5, size * 0.42, 4, size * 0.5, size * 0.48, 88);
+  lampHalo.addColorStop(0, 'rgba(255, 226, 160, 0.85)');
+  lampHalo.addColorStop(0.45, 'rgba(234, 150, 70, 0.35)');
+  lampHalo.addColorStop(1, 'rgba(20, 18, 22, 0)');
+  ctx.fillStyle = lampHalo;
+  ctx.fillRect(0, 0, size, size);
 
-  // Industrial steel mullion grid
+  // Diagonal exterior sky reflection streak on glass
+  ctx.fillStyle = 'rgba(186, 230, 253, 0.16)';
+  ctx.beginPath();
+  ctx.moveTo(20, size);
+  ctx.lineTo(95, 12);
+  ctx.lineTo(132, 12);
+  ctx.lineTo(56, size);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Emissive interior glow (soft warm room glow, NOT flat solid yellow!)
+  ectx.save();
+  clipGlass(ectx);
+  const glowGrad = ectx.createRadialGradient(size * 0.5, size * 0.45, 6, size * 0.5, size * 0.55, 115);
+  glowGrad.addColorStop(0, '#ffe8b0');
+  glowGrad.addColorStop(0.45, warmHex);
+  glowGrad.addColorStop(0.85, '#7c3f18');
+  glowGrad.addColorStop(1, '#1c120c');
+  ectx.fillStyle = glowGrad;
+  ectx.fillRect(0, 0, size, size);
+  ectx.restore();
+
+  // Crisp slim steel casement mullions (3x3 panes)
   const drawGrid = (c: CanvasRenderingContext2D) => {
-    c.strokeStyle = '#11141a';
-    c.lineWidth = 7;
-    for (let x = 64; x < size; x += 64) {
+    c.strokeStyle = '#15181e';
+    c.lineWidth = 5;
+    for (const x of [86, 170]) {
       c.beginPath();
-      c.moveTo(x, 0);
-      c.lineTo(x, size);
+      c.moveTo(x, 14);
+      c.lineTo(x, size - 16);
       c.stroke();
     }
-    for (let y = 64; y < size; y += 64) {
+    for (const y of [92, 166]) {
       c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(size, y);
+      c.moveTo(14, y);
+      c.lineTo(size - 14, y);
       c.stroke();
     }
+    c.lineWidth = 8;
+    c.strokeRect(14, 14, size - 28, size - 30);
   };
   drawGrid(ctx);
   drawGrid(ectx);
@@ -723,7 +754,214 @@ export function createUrbanGroundPBR(): PBRMapSet {
   }
 
   return {
-    map: makeTex(col, 10, 10, true),
-    bumpMap: makeTex(bump, 10, 10, false),
+    map: makeTex(col, 16, 16, true),
+    bumpMap: makeTex(bump, 16, 16, false),
   };
+}
+
+/**
+ * Realistic weathered timber planks PBR texture (plank joints, wood grain fibers, nail heads).
+ */
+export function createWoodPlanksPBR(repeatX = 2, repeatY = 2): PBRMapSet {
+  const size = 512;
+  const col = document.createElement('canvas');
+  col.width = size;
+  col.height = size;
+  const ctx = col.getContext('2d')!;
+
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bctx = bump.getContext('2d')!;
+
+  ctx.fillStyle = '#5a3c28';
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#909090';
+  bctx.fillRect(0, 0, size, size);
+
+  const planks = 10;
+  const ph = size / planks;
+  for (let p = 0; p < planks; p++) {
+    const y = p * ph;
+    const tone = 0.84 + hash(p * 19.7) * 0.3;
+    const base = new THREE.Color('#6a462f').multiplyScalar(tone);
+    ctx.fillStyle = `#${base.getHexString()}`;
+    ctx.fillRect(0, y + 2, size, ph - 3);
+
+    bctx.fillStyle = '#c8c8c8';
+    bctx.fillRect(0, y + 2, size, ph - 3);
+
+    for (let g = 0; g < 22; g++) {
+      const gy = y + 3 + hash(p * 41 + g) * (ph - 6);
+      ctx.fillStyle = g % 2 === 0 ? 'rgba(35, 20, 10, 0.22)' : 'rgba(165, 118, 78, 0.14)';
+      ctx.fillRect(0, gy, size, 1.5);
+    }
+
+    const jx = ((p * 173 + 80) % (size - 80)) + 40;
+    ctx.fillStyle = '#24160e';
+    ctx.fillRect(jx, y, 2.5, ph);
+
+    ctx.fillStyle = '#22140c';
+    ctx.fillRect(0, y, size, 2.2);
+    bctx.fillStyle = '#181818';
+    bctx.fillRect(0, y, size, 2.5);
+  }
+
+  return {
+    map: makeTex(col, repeatX, repeatY, true),
+    bumpMap: makeTex(bump, repeatX, repeatY, false),
+  };
+}
+
+/**
+ * Weathered stained architectural concrete PBR texture (expansion seams, aggregate, aged patina).
+ */
+export function createWeatheredConcretePBR(baseHex = '#9aa1aa', repeatX = 2, repeatY = 2): PBRMapSet {
+  const size = 512;
+  const col = document.createElement('canvas');
+  col.width = size;
+  col.height = size;
+  const ctx = col.getContext('2d')!;
+
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bctx = bump.getContext('2d')!;
+
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#888888';
+  bctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 240; i++) {
+    const x = hash(i * 13.7) * size;
+    const y = hash(i * 27.9) * size;
+    const r = 10 + hash(i * 7.1) * 42;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(60, 65, 72, 0.13)' : 'rgba(230, 234, 238, 0.1)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    bctx.fillStyle = i % 2 === 0 ? 'rgba(60,60,60,0.22)' : 'rgba(180,180,180,0.22)';
+    bctx.beginPath();
+    bctx.arc(x, y, r, 0, Math.PI * 2);
+    bctx.fill();
+  }
+
+  ctx.strokeStyle = 'rgba(40, 44, 52, 0.48)';
+  ctx.lineWidth = 2.5;
+  bctx.strokeStyle = '#242424';
+  bctx.lineWidth = 3;
+  for (let i = 0; i <= size; i += 128) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(size, i);
+    ctx.stroke();
+
+    bctx.beginPath();
+    bctx.moveTo(i, 0);
+    bctx.lineTo(i, size);
+    bctx.stroke();
+    bctx.beginPath();
+    bctx.moveTo(0, i);
+    bctx.lineTo(size, i);
+    bctx.stroke();
+  }
+
+  return {
+    map: makeTex(col, repeatX, repeatY, true),
+    bumpMap: makeTex(bump, repeatX, repeatY, false),
+  };
+}
+
+/**
+ * High-detail alpha-cutout sycamore / plane-tree leaf cluster bough texture!
+ */
+export function createFoliageCanopyTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.strokeStyle = '#3e2d20';
+  ctx.lineWidth = 5;
+  for (let b = 0; b < 6; b++) {
+    const angle = (b / 6) * Math.PI * 2 + 0.3;
+    ctx.beginPath();
+    ctx.moveTo(size / 2, size / 2);
+    ctx.lineTo(size / 2 + Math.cos(angle) * 165, size / 2 + Math.sin(angle) * 165);
+    ctx.stroke();
+  }
+
+  const leafPalette = [
+    '#2d5a30',
+    '#386c38',
+    '#477d40',
+    '#558b46',
+    '#67994c',
+    '#7c9440',
+    '#244827',
+  ];
+
+  for (let i = 0; i < 360; i++) {
+    const rDist = Math.pow(hash(i * 11.3), 0.62) * 222;
+    const theta = hash(i * 27.1) * Math.PI * 2;
+    const lx = size / 2 + Math.cos(theta) * rDist;
+    const ly = size / 2 + Math.sin(theta) * rDist;
+    const rot = hash(i * 41.7) * Math.PI * 2;
+    const lw = 18 + hash(i * 19.9) * 20;
+    const lh = 14 + hash(i * 31.3) * 16;
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(rot);
+    ctx.fillStyle = leafPalette[i % leafPalette.length];
+    ctx.strokeStyle = 'rgba(20, 38, 20, 0.45)';
+    ctx.lineWidth = 1.2;
+
+    ctx.beginPath();
+    ctx.moveTo(0, -lh);
+    ctx.lineTo(lw * 0.45, -lh * 0.35);
+    ctx.lineTo(lw, -lh * 0.2);
+    ctx.lineTo(lw * 0.55, lh * 0.35);
+    ctx.lineTo(lw * 0.35, lh);
+    ctx.lineTo(0, lh * 0.65);
+    ctx.lineTo(-lw * 0.35, lh);
+    ctx.lineTo(-lw * 0.55, lh * 0.35);
+    ctx.lineTo(-lw, -lh * 0.2);
+    ctx.lineTo(-lw * 0.45, -lh * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Soft radial fake Ambient Occlusion (AO) contact shadow decal placed beneath buildings & stages.
+ */
+export function createContactAOTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 16, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(6, 8, 14, 0.72)');
+  grad.addColorStop(0.65, 'rgba(6, 8, 14, 0.36)');
+  grad.addColorStop(1, 'rgba(6, 8, 14, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(canvas);
 }

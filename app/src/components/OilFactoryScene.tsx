@@ -6,6 +6,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   STORE_MAP,
   STREET_EDGES,
@@ -19,7 +21,11 @@ import type {
   StoreHourlyMetrics,
 } from '../engine/simulation';
 import { buildOilFactoryWorld } from '../scene/buildOilFactoryWorld';
-import { createSignTexture } from '../scene/textures';
+import {
+  createContactAOTexture,
+  createSignTexture,
+  createWoodPlanksPBR,
+} from '../scene/textures';
 
 export type CameraPreset = 'overview' | 'silos' | 'tanks' | 'chimney' | 'west_alley';
 
@@ -43,6 +49,7 @@ interface OilFactorySceneProps {
   onCancelDroneCruise: () => void;
   cameraPresetRequest: { preset: CameraPreset; seq: number } | null;
   focusStoreRequest: { storeId: string; seq: number } | null;
+  customGlbUrl?: string | null;
 }
 
 interface ProjectedLabel {
@@ -254,8 +261,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   onCancelDroneCruise,
   cameraPresetRequest,
   focusStoreRequest,
+  customGlbUrl,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const customModelGroupRef = useRef<THREE.Group | null>(null);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
 
   const snapshotRef = useRef(snapshot);
@@ -320,6 +329,46 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       };
     }
   }, [activeRoute]);
+
+  // Load external photorealistic .glb / .gltf model if user/teammates import one
+  useEffect(() => {
+    const grp = customModelGroupRef.current;
+    if (!grp) return;
+    while (grp.children.length > 0) grp.remove(grp.children[0]);
+    if (!customGlbUrl) return;
+
+    const loader = new GLTFLoader();
+    loader.load(
+      customGlbUrl,
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        const box = new THREE.Box3().setFromObject(root);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const maxHorizontal = Math.max(size.x, size.z, 0.001);
+        // Normalize imported asset gracefully into courtyard/park scale if needed
+        const targetSpan = maxHorizontal > 110 || maxHorizontal < 8 ? 36 / maxHorizontal : 1;
+        root.scale.setScalar(targetSpan);
+        const boxAfter = new THREE.Box3().setFromObject(root);
+        const centerAfter = new THREE.Vector3();
+        boxAfter.getCenter(centerAfter);
+        root.position.set(-centerAfter.x, -boxAfter.min.y + 0.15, -centerAfter.z);
+        grp.add(root);
+      },
+      undefined,
+      () => {
+        // Ignore broken file gracefully
+      }
+    );
+  }, [customGlbUrl]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -605,12 +654,30 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     interventionsGroup.add(odArcGroup);
 
     // 3) Realistic Vintage Timber Folk Stage (双子罐) & Canvas Craft Stalls (西巷非遗微市集)
-    const stageWoodMat = new THREE.MeshStandardMaterial({ color: '#5c3d2e', roughness: 0.88 });
+    const stagePlanks = createWoodPlanksPBR(2, 2);
+    const stageAOTex = createContactAOTexture();
+    const stageAOMat = new THREE.MeshBasicMaterial({
+      map: stageAOTex,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+    });
+    const stageWoodMat = new THREE.MeshStandardMaterial({
+      map: stagePlanks.map,
+      bumpMap: stagePlanks.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.84,
+    });
     const stageTrimMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.45, metalness: 0.75 });
     const warmBulbMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
 
     function createRealisticFolkStage(labelText: string): THREE.Group {
       const g = new THREE.Group();
+      const ao = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 8.5), stageAOMat);
+      ao.rotation.x = -Math.PI / 2;
+      ao.position.y = 0.14;
+      g.add(ao);
+
       // Raised weathered wooden deck + front steps
       const deck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.65, 5.4), stageWoodMat);
       deck.position.y = 0.33;
@@ -813,11 +880,26 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       routeGroup.add(routeBeacon);
     }
 
-    // ==================== ANIMATED 3D CROWD PARTICLES (260 PEDESTRIANS) ====================
+    // ==================== OPTIONAL EXTERNAL .GLB MODEL MOUNT GROUP ====================
+    const customModelGroup = new THREE.Group();
+    scene.add(customModelGroup);
+    customModelGroupRef.current = customModelGroup;
+
+    // ==================== ANIMATED 3D PEDESTRIAN FIGURES (260 VISITORS) ====================
     const CROWD_COUNT = 260;
-    const crowdGeo = new THREE.CapsuleGeometry(0.24, 0.72, 4, 8);
-    const crowdMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const torsoGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.78, 7);
+    torsoGeo.translate(0, 0.42, 0);
+    const headGeo = new THREE.SphereGeometry(0.14, 8, 8);
+    headGeo.translate(0, 0.98, 0);
+    const crowdGeo = mergeGeometries([torsoGeo, headGeo]) ?? torsoGeo;
+    const crowdMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.75,
+      emissive: new THREE.Color('#222222'),
+      emissiveIntensity: 0.35,
+    });
     const crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, CROWD_COUNT);
+    crowdMesh.castShadow = true;
     scene.add(crowdMesh);
 
     const hotEdgeIndices: number[] = [];
@@ -1128,7 +1210,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
           const px = THREE.MathUtils.lerp(a[0], b[0], ag.t) + ag.offsetX;
           const pz = THREE.MathUtils.lerp(a[2], b[2], ag.t) + ag.offsetZ;
 
-          dummy.position.set(px, 0.72 + Math.abs(Math.sin(elapsed * 7 + i)) * 0.12, pz);
+          dummy.position.set(px, 0.14 + Math.abs(Math.sin(elapsed * 7 + i)) * 0.08, pz);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           crowdMesh.setMatrixAt(i, dummy.matrix);

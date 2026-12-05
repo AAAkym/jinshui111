@@ -24,6 +24,7 @@ import {
   Store,
   Ticket,
   TrendingUp,
+  Upload,
   X,
 } from 'lucide-react';
 import { STORE_MAP, type StoreZone } from './data/oilFactoryData';
@@ -137,8 +138,20 @@ export function App() {
     model: 'gpt-4o-mini',
   });
 
-  // Info / Methodology Modal
+  // Info / Methodology Modal & External .glb Photorealistic Model Import
   const [showMethodModal, setShowMethodModal] = useState(false);
+  const [customGlbUrl, setCustomGlbUrl] = useState<string | null>(null);
+  const [customGlbName, setCustomGlbName] = useState<string | null>(null);
+  const glbInputRef = useRef<HTMLInputElement>(null);
+
+  const handleGlbFile = useCallback((file: File | undefined) => {
+    if (!file) return;
+    setCustomGlbUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+    setCustomGlbName(file.name);
+  }, []);
 
   // Run live deterministic simulation snapshot
   const snapshot = useMemo(() => runSimulation(hour, params), [hour, params]);
@@ -279,7 +292,24 @@ export function App() {
     params.nightExtension;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
+    <div
+      className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files?.[0];
+        if (file && (file.name.endsWith('.glb') || file.name.endsWith('.gltf'))) {
+          handleGlbFile(file);
+        }
+      }}
+    >
+      <input
+        ref={glbInputRef}
+        type="file"
+        accept=".glb,.gltf"
+        className="hidden"
+        onChange={(e) => handleGlbFile(e.target.files?.[0])}
+      />
       {/* ==================== FULL-BLEED 3D VIEWPORT ==================== */}
       <div className="absolute inset-0">
         <OilFactoryScene
@@ -294,6 +324,7 @@ export function App() {
           onCancelDroneCruise={handleCancelDroneCruise}
           cameraPresetRequest={cameraPresetReq}
           focusStoreRequest={focusStoreReq}
+          customGlbUrl={customGlbUrl}
         />
       </div>
 
@@ -416,6 +447,32 @@ export function App() {
               </button>
             ))}
           </div>
+
+          {customGlbUrl ? (
+            <button
+              type="button"
+              onClick={() => {
+                URL.revokeObjectURL(customGlbUrl);
+                setCustomGlbUrl(null);
+                setCustomGlbName(null);
+              }}
+              className="flex items-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-950/85 px-2 py-1.5 text-[11px] text-emerald-200 backdrop-blur-md hover:bg-emerald-900"
+              title={`已加载外部模型：${customGlbName ?? ''}（点击卸载）`}
+            >
+              <X className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">卸载GLB</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => glbInputRef.current?.click()}
+              className="flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-900/85 px-2 py-1.5 text-[11px] text-slate-200 backdrop-blur-md transition hover:border-cyan-400/50 hover:text-cyan-200"
+              title="支持导入或直接拖入队友用实拍图生成的 .glb 实景三维模型（混元3D/Tripo/Blender/倾斜摄影）"
+            >
+              <Upload className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="hidden sm:inline">导入GLB</span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -2,13 +2,17 @@ import * as THREE from 'three';
 import { STORES } from '../data/oilFactoryData';
 import {
   createClockFaceTexture,
+  createContactAOTexture,
   createCorrugatedRoofPBR,
+  createFoliageCanopyTexture,
   createGrainSiloPBR,
   createIndustrialWindowTexture,
   createRustTankPBR,
   createSignTexture,
   createSovietBrickPBR,
   createUrbanGroundPBR,
+  createWeatheredConcretePBR,
+  createWoodPlanksPBR,
   createZhengzhouIvyWallTexture,
 } from './textures';
 
@@ -58,43 +62,83 @@ function createExteriorStaircase(height: number, steelMat: THREE.Material): THRE
   return g;
 }
 
-/** Helper to build a lush multi-cluster mature plane/sycamore tree (法桐老树) */
+/**
+ * Realistic branching mature sycamore / plane tree (法桐老树) with stone tree-pit curb,
+ * forked woody limbs, and 14 intersecting alpha-cutout lacy leaf-cluster boughs (NO cartoon balls!).
+ */
 function createSycamoreTree(
   scale: number,
   seed: number,
   trunkMat: THREE.Material,
-  foliageMatA: THREE.Material,
-  foliageMatB: THREE.Material
+  curbMat: THREE.Material,
+  leafBoughMat: THREE.Material
 ): THREE.Group {
   const g = new THREE.Group();
-  const trunkH = 3.2 * scale;
+
+  // Square stone tree-pit curb + dark soil grate at base
+  const curb = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.22, 1.45), curbMat);
+  curb.position.y = 0.11;
+  curb.receiveShadow = true;
+  g.add(curb);
+  const soil = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 0.24, 1.15),
+    new THREE.MeshStandardMaterial({ color: '#292018', roughness: 0.98 })
+  );
+  soil.position.y = 0.12;
+  g.add(soil);
+
+  // Tapered main trunk
+  const trunkH = 3.0 * scale;
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18 * scale, 0.34 * scale, trunkH, 7),
+    new THREE.CylinderGeometry(0.17 * scale, 0.34 * scale, trunkH, 8),
     trunkMat
   );
   trunk.position.y = trunkH / 2;
   trunk.castShadow = true;
   g.add(trunk);
 
-  const puffs: [number, number, number, number][] = [
-    [0, trunkH + 1.45 * scale, 0, 1.9 * scale],
-    [1.05 * scale, trunkH + 1.05 * scale, 0.65 * scale, 1.45 * scale],
-    [-1.0 * scale, trunkH + 1.1 * scale, 0.55 * scale, 1.4 * scale],
-    [0.4 * scale, trunkH + 1.15 * scale, -1.05 * scale, 1.5 * scale],
-    [-0.65 * scale, trunkH + 1.6 * scale, -0.55 * scale, 1.35 * scale],
-  ];
-  puffs.forEach(([px, py, pz, r], idx) => {
-    const m = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(r, 1),
-      (idx + seed) % 2 === 0 ? foliageMatA : foliageMatB
+  // 4 forked main limbs reaching up into canopy
+  for (let b = 0; b < 4; b++) {
+    const a = (b / 4) * Math.PI * 2 + seed * 0.7;
+    const limb = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07 * scale, 0.14 * scale, 1.8 * scale, 6),
+      trunkMat
     );
-    m.position.set(px, py, pz);
-    m.scale.set(1.08, 0.78, 1.05);
-    m.rotation.set(seed * 0.5, idx * 0.8, 0);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    g.add(m);
+    limb.position.set(Math.cos(a) * 0.45 * scale, trunkH + 0.55 * scale, Math.sin(a) * 0.45 * scale);
+    limb.rotation.z = -Math.cos(a) * 0.52;
+    limb.rotation.x = Math.sin(a) * 0.52;
+    limb.castShadow = true;
+    g.add(limb);
+  }
+
+  // 14 intersecting angled alpha-cutout lacy leaf-cluster bough cards
+  const boughGeo = new THREE.PlaneGeometry(3.3 * scale, 2.9 * scale);
+  const boughOffsets: [number, number, number, number, number, number][] = [
+    [0, trunkH + 1.9 * scale, 0, 0.35, 0.2, 0.1],
+    [0, trunkH + 1.9 * scale, 0, -0.35, 1.25, -0.1],
+    [0, trunkH + 2.1 * scale, 0, 1.15, 0.6, 0.3],
+    [0.95 * scale, trunkH + 1.35 * scale, 0.6 * scale, 0.48, 0.8, -0.25],
+    [0.95 * scale, trunkH + 1.35 * scale, 0.6 * scale, -0.42, 2.1, 0.2],
+    [-0.95 * scale, trunkH + 1.4 * scale, 0.55 * scale, 0.5, -0.7, 0.22],
+    [-0.95 * scale, trunkH + 1.4 * scale, 0.55 * scale, -0.45, 0.9, -0.2],
+    [0.5 * scale, trunkH + 1.45 * scale, -0.95 * scale, -0.52, 1.5, 0.18],
+    [0.5 * scale, trunkH + 1.45 * scale, -0.95 * scale, 0.42, 2.8, -0.2],
+    [-0.65 * scale, trunkH + 1.5 * scale, -0.8 * scale, 0.46, 0.3, -0.28],
+    [-0.65 * scale, trunkH + 1.5 * scale, -0.8 * scale, -0.38, 1.9, 0.25],
+    [0.3 * scale, trunkH + 2.45 * scale, 0.2 * scale, 1.28, 1.4, 0],
+    [-0.3 * scale, trunkH + 2.35 * scale, -0.2 * scale, 1.22, 2.7, 0],
+    [0, trunkH + 1.15 * scale, 0, 1.35, 0.4, 0],
+  ];
+
+  boughOffsets.forEach(([px, py, pz, rx, ry, rz], idx) => {
+    const card = new THREE.Mesh(boughGeo, leafBoughMat);
+    card.position.set(px, py, pz);
+    card.rotation.set(rx, ry + seed * 0.6 + idx * 0.15, rz);
+    card.castShadow = true;
+    card.receiveShadow = true;
+    g.add(card);
   });
+
   return g;
 }
 
@@ -168,30 +212,53 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
 
   const winRectTex = createIndustrialWindowTexture(false, '#ffd479');
   const winArchTex = createIndustrialWindowTexture(true, '#ffc864');
+  const woodPlanksPBR = createWoodPlanksPBR(3, 3);
+  const concreteGreyPBR = createWeatheredConcretePBR('#9aa1aa', 2, 2);
+  const concreteWhitePBR = createWeatheredConcretePBR('#dfe3e8', 2, 2);
+  const foliageTex = createFoliageCanopyTexture();
+  const contactAOTex = createContactAOTexture();
+
+  const matContactAO = new THREE.MeshBasicMaterial({
+    map: contactAOTex,
+    transparent: true,
+    opacity: 0.68,
+    depthWrite: false,
+  });
+  const matLeafBough = new THREE.MeshStandardMaterial({
+    map: foliageTex,
+    alphaTest: 0.36,
+    side: THREE.DoubleSide,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
 
   const matGround = new THREE.MeshStandardMaterial({
     map: groundPBR.map,
     bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.08,
+    bumpScale: 0.14,
     roughness: 0.88,
     metalness: 0.06,
   });
   const matAsphaltRoad = new THREE.MeshStandardMaterial({
-    color: '#343944',
+    map: groundPBR.map,
+    color: '#7c828d',
     bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.05,
-    roughness: 0.72,
-    metalness: 0.14,
+    bumpScale: 0.12,
+    roughness: 0.74,
+    metalness: 0.12,
   });
   const matBrickWalk = new THREE.MeshStandardMaterial({
-    color: '#8f5946',
+    map: brickClassic.map,
+    color: '#c98e7b',
     bumpMap: brickClassic.bumpMap,
-    bumpScale: 0.05,
+    bumpScale: 0.08,
     roughness: 0.86,
   });
   const matTimberDeck = new THREE.MeshStandardMaterial({
-    color: '#4e3628',
-    roughness: 0.9,
+    map: woodPlanksPBR.map,
+    bumpMap: woodPlanksPBR.bumpMap,
+    bumpScale: 0.14,
+    roughness: 0.85,
     metalness: 0.04,
   });
   const matBrickClassic = new THREE.MeshStandardMaterial({
@@ -221,16 +288,16 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     roughness: 0.84,
   });
   const matWhiteStucco = new THREE.MeshStandardMaterial({
-    color: '#e5e7eb',
-    bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.04,
-    roughness: 0.78,
+    map: concreteWhitePBR.map,
+    bumpMap: concreteWhitePBR.bumpMap,
+    bumpScale: 0.1,
+    roughness: 0.8,
   });
   const matRawConcrete = new THREE.MeshStandardMaterial({
-    color: '#9ca3af',
-    bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.08,
-    roughness: 0.88,
+    map: concreteGreyPBR.map,
+    bumpMap: concreteGreyPBR.bumpMap,
+    bumpScale: 0.14,
+    roughness: 0.86,
   });
   const matRoofGrey = new THREE.MeshStandardMaterial({
     map: roofGreyPBR.map,
@@ -1349,25 +1416,30 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     group.add(qBar);
     storeQueueBars[store.id] = qBar;
 
+    // Soft Ambient Occlusion (AO) contact shadow apron beneath building footprint
+    const aoShadow = new THREE.Mesh(new THREE.PlaneGeometry(sw + 4.5, sd + 4.5), matContactAO);
+    aoShadow.rotation.x = -Math.PI / 2;
+    aoShadow.position.y = 0.13;
+    group.add(aoShadow);
+
     scene.add(group);
     const [ox, oy, oz] = store.labelOffset ?? [0, 0, 0];
     storeLabelAnchors[store.id] = new THREE.Vector3(sx + ox, sh + 2.2 + oy, sz + oz);
   }
 
-  // ==================== LUSH SYCAMORE TREES, PRAYER FLAGS & WARM STREETLAMPS ====================
+  // ==================== LUSH SYCAMORE TREES (COLLISION-FREE), PRAYER FLAGS & WARM STREETLAMPS ====================
   const treeCoords: [number, number, number][] = [
-    // East Main Tree-Lined Avenue (法桐林荫大道)
-    [8.2, 40, 1.15], [18.8, 39, 1.1], [8.2, 26, 1.05], [8.2, 12, 1.15],
-    [8.2, -2, 1.1], [8.2, -14, 1.05], [18.8, -24, 1.1], [8.2, -28, 1.0],
-    // West Coffee Alley & Railway Tree Buffer
-    [-26, 22, 1.2], [-26, 8, 1.15], [-26, -6, 1.1], [-26, -24, 1.15],
-    [-42, 18, 1.25], [-43, 4, 1.2], [-44, -12, 1.25], [-45, -28, 1.2],
-    // Central Plazas & South Gate
-    [-14, 42, 1.1], [2, 34, 1.0], [-4, 18, 1.05], [-6, -12, 0.95],
-    [22, 38, 1.15], [34, 24, 1.1], [34, -22, 1.1], [-10, -40, 1.15],
+    // East Main Tree-Lined Avenue (法桐林荫大道 — strictly outside shop entrances & stages)
+    [8.2, 40, 1.08], [19.2, 39, 1.05], [8.2, 25, 1.02], [8.2, 10, 1.06],
+    [8.2, -3, 1.02], [8.2, -14, 1.0], [19.2, -25, 1.05], [8.2, -28, 0.98],
+    // West Coffee Alley & Railway Tree Buffer (clear of doorways & craft market)
+    [-25.5, 22, 1.08], [-25.5, 7, 1.05], [-25.5, -6, 1.02], [-25.5, -26, 1.05],
+    [-42, 18, 1.2], [-43, 4, 1.18], [-44, -12, 1.2], [-45, -28, 1.18],
+    // Perimeter & Open Plazas (NO trees blocking stages, signs, or tanks!)
+    [-15, 43, 1.05], [22, 39, 1.1], [35, 24, 1.08], [35, -22, 1.08], [-10, -42, 1.1],
   ];
   treeCoords.forEach(([tx, tz, sc], idx) => {
-    const tree = createSycamoreTree(sc, idx, matTrunk, matFoliageA, matFoliageB);
+    const tree = createSycamoreTree(sc, idx, matTrunk, matRawConcrete, matLeafBough);
     tree.position.set(tx, 0, tz);
     scene.add(tree);
   });
