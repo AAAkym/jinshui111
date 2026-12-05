@@ -522,13 +522,13 @@ export function findParkRoute(fromId: string, toStoreId: string): RouteResult | 
   const points: [number, number, number][] = [];
   const fromStore = fromId !== 'GATE' ? STORE_MAP[fromId] : null;
   if (fromStore) {
-    points.push([fromStore.entrancePos[0], 0.55, fromStore.entrancePos[2]]);
+    points.push([fromStore.entrancePos[0], 0.45, fromStore.entrancePos[2]]);
   }
   for (const id of pathIds) {
     const p = wpMap[id].pos;
-    points.push([p[0], 0.55, p[2]]);
+    points.push([p[0], 0.45, p[2]]);
   }
-  points.push([toStore.entrancePos[0], 0.55, toStore.entrancePos[2]]);
+  points.push([toStore.entrancePos[0], 0.45, toStore.entrancePos[2]]);
 
   let totalMeters = 0;
   for (let i = 1; i < points.length; i++) {

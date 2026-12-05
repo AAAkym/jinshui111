@@ -16,6 +16,19 @@ import {
   createZhengzhouIvyWallTexture,
 } from './textures';
 
+export interface SolidBoxObstacle {
+  cx: number;
+  cz: number;
+  hw: number;
+  hd: number;
+}
+
+export interface SolidCircleObstacle {
+  cx: number;
+  cz: number;
+  r: number;
+}
+
 export interface BuiltWorldHandles {
   clickableMeshes: THREE.Object3D[];
   storeWindowMats: Record<string, THREE.MeshStandardMaterial>;
@@ -30,6 +43,8 @@ export interface BuiltWorldHandles {
   streetLampLights: THREE.PointLight[];
   redLanternMat: THREE.MeshStandardMaterial;
   neonSignMats: THREE.MeshStandardMaterial[];
+  obstacleBoxes: SolidBoxObstacle[];
+  obstacleCircles: SolidCircleObstacle[];
 }
 
 /** Helper to attach a black zig-zag exterior industrial steel staircase onto a building face */
@@ -196,6 +211,8 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   const chimneyWashMats: THREE.MeshBasicMaterial[] = [];
   const streetLampLights: THREE.PointLight[] = [];
   const neonSignMats: THREE.MeshStandardMaterial[] = [];
+  const obstacleBoxes: SolidBoxObstacle[] = [];
+  const obstacleCircles: SolidCircleObstacle[] = [];
 
   scene.add(nightGlowGroup);
 
@@ -395,13 +412,13 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     scene.add(walk);
   }
 
-  // Internal E-W Cross Lane (under "华夏" gantry at z = -20) & Western Alleys
+  // Internal E-W Cross Lane (z = -15), South Promenade (z = 34) & Western Alleys (x = -25)
   const roadRects: [number, number, number, number][] = [
-    [-8, -20, 56, 6.2], // E-W Cross Lane
-    [-27, 4, 6.5, 58], // Western Coffee & Long Hall Alley
-    [-4, 38, 42, 7.5], // South Gate & ZZ Wall Plaza
-    [0, -4, 24, 18], // Central Soap Tanks Plaza
-    [4, -33, 30, 14], // North Chimney & Zhuque Night Market Plaza
+    [-6, -15, 48, 6.4], // Clean E-W Cross Lane
+    [-25, 4, 6.8, 66], // Clean Western Coffee & Long Hall Alley
+    [-6, 34, 46, 7.2], // Clean South Gate & ZZ Wall Promenade
+    [4, 6, 22, 14], // Central Soap Tanks Plaza
+    [5, -34, 28, 12], // North Chimney & Zhuque Night Market Plaza
   ];
   for (const [rx, rz, rw, rd] of roadRects) {
     const r = new THREE.Mesh(new THREE.PlaneGeometry(rw, rd), matAsphaltRoad);
@@ -521,14 +538,15 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   }
 
   // ==================== SOUTH GATE & OVERHEAD "华夏" PIPE GANTRY ====================
-  // South Gate Archway (4, 0, 48)
+  // South Gate Archway centered cleanly over East Main Boulevard (13.5, 0, 49)
   const gateGroup = new THREE.Group();
-  gateGroup.position.set(6, 0, 49);
+  gateGroup.position.set(13.5, 0, 49);
   for (const gx of [-6.8, 6.8]) {
     const pil = new THREE.Mesh(new THREE.BoxGeometry(2.0, 6.8, 2.0), matBrickClassic);
     pil.position.set(gx, 3.4, 0);
     pil.castShadow = true;
     gateGroup.add(pil);
+    obstacleBoxes.push({ cx: 13.5 + gx, cz: 49, hw: 1.2, hd: 1.2 });
   }
   const gateTruss = new THREE.Mesh(new THREE.BoxGeometry(16, 1.8, 1.3), matBlackSteel);
   gateTruss.position.set(0, 6.6, 0);
@@ -559,20 +577,21 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   gateGroup.add(gateBack);
   scene.add(gateGroup);
 
-  // Overhead Pipe Bridge & Retro "华夏" Gantry Sign across East Main Avenue (z = -20)
+  // Overhead Pipe Bridge & Retro "华夏" Gantry Sign across East Main Avenue (z = -18.5, columns clear of roads)
   const pipeGantry = new THREE.Group();
   for (const py of [6.8, 7.6]) {
     const span = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 46, 12), matRustSteel);
     span.rotation.z = Math.PI / 2;
-    span.position.set(0, py, -20);
+    span.position.set(-2, py, -18.5);
     span.castShadow = true;
     pipeGantry.add(span);
   }
-  for (const tx of [-20, -6, 8, 20]) {
+  for (const tx of [-20, -9.5, 9.2, 18.5]) {
     const col = new THREE.Mesh(new THREE.BoxGeometry(0.42, 7.8, 0.42), matBlackSteel);
-    col.position.set(tx, 3.9, -20);
+    col.position.set(tx, 3.9, -18.5);
     col.castShadow = true;
     pipeGantry.add(col);
+    obstacleCircles.push({ cx: tx, cz: -18.5, r: 0.5 });
   }
   const hxTex = createSignTexture('华 夏', {
     width: 256,
@@ -591,26 +610,29 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   });
   neonSignMats.push(hxMat);
   const hxBoard = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 0.35), hxMat);
-  hxBoard.position.set(13.5, 8.8, -20);
+  hxBoard.position.set(13.5, 8.8, -18.5);
   pipeGantry.add(hxBoard);
   scene.add(pipeGantry);
 
   // ==================== HERO LANDMARK: 47M "郑州记忆" RED-BRICK CHIMNEY & NORTH BOILER HALL ====================
   const chimneyComplex = new THREE.Group();
-  // Iconic light-blue rectangular boiler hall north of chimney (matches satellite top-right!)
-  const boilerHall = new THREE.Mesh(new THREE.BoxGeometry(16, 9.5, 13), matBrickClassic);
-  boilerHall.position.set(17, 4.75, -42);
+  // Iconic light-blue rectangular boiler hall north-east of East Boulevard (clear of x = 13.5!)
+  const boilerHall = new THREE.Mesh(new THREE.BoxGeometry(15, 9.5, 12), matBrickClassic);
+  boilerHall.position.set(25.5, 4.75, -42);
   boilerHall.castShadow = true;
   boilerHall.receiveShadow = true;
   chimneyComplex.add(boilerHall);
-  const boilerRoof = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.9, 13.6), matRoofSkyBlue);
-  boilerRoof.position.set(17, 9.8, -42);
+  obstacleBoxes.push({ cx: 25.5, cz: -42, hw: 7.8, hd: 6.3 });
+
+  const boilerRoof = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.9, 12.6), matRoofSkyBlue);
+  boilerRoof.position.set(25.5, 9.8, -42);
   boilerRoof.castShadow = true;
   chimneyComplex.add(boilerRoof);
 
-  // 47m Tapered Red-Brick Smokestack at SE corner of boiler hall (exact satellite position!)
+  // 47m Tapered Red-Brick Smokestack standing cleanly east of the main avenue (x = 22.5, z = -33)
   const chimney = new THREE.Group();
-  chimney.position.set(17, 0, -33);
+  chimney.position.set(22.5, 0, -33);
+  obstacleCircles.push({ cx: 22.5, cz: -33, r: 4.4 });
 
   const chPlinth = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 4.2, 5.2, 16), matBrickChimney);
   chPlinth.position.y = 2.6;
@@ -1295,10 +1317,11 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
         sign.position.set(sw / 2 + 0.85, 3.3, pz);
         group.add(sign);
 
-        // Patio umbrella & table outside shopfront
+        // Patio umbrella & table outside shopfront (kept cozy against facade, clear of alley!)
         const umb = createPatioUmbrella(i === 1 ? '#dc2626' : '#d97706', matTimberDeck);
-        umb.position.set(sw / 2 + 2.5, 0, pz);
+        umb.position.set(sw / 2 + 1.65, 0, pz);
         group.add(umb);
+        obstacleCircles.push({ cx: sx + sw / 2 + 1.65, cz: sz + pz, r: 0.72 });
       }
     } else if (store.style === 'craft_workshop') {
       // S09: Soviet Sawtooth Red-Brick Craft Workshop with Arched Windows + Black Steel Exterior Stair!
@@ -1422,26 +1445,51 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     aoShadow.position.y = 0.13;
     group.add(aoShadow);
 
+    // Register exact solid building, deck, tent, staircase & tank-array collision boxes
+    if (store.style === 'zz_wall') {
+      obstacleBoxes.push({ cx: sx - 0.8, cz: sz - 0.9, hw: 7.4, hd: 3.1 });
+    } else if (store.style === 'silos_culvert') {
+      obstacleBoxes.push({ cx: sx - 0.9, cz: sz, hw: 6.2, hd: 9.6 });
+    } else if (store.style === 'redbrick_tower') {
+      obstacleBoxes.push({ cx: sx + 0.8, cz: sz, hw: 7.8, hd: 5.6 });
+    } else if (store.style === 'white_towers') {
+      obstacleBoxes.push({ cx: sx - 0.6, cz: sz, hw: 6.1, hd: 3.2 });
+    } else if (store.style === 'long_terracotta') {
+      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.6, hd: sd * 0.5 + 0.2 });
+    } else if (store.style === 'craft_workshop') {
+      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.1, hd: sd * 0.5 + 0.1 });
+      obstacleBoxes.push({ cx: sx, cz: sz + sd * 0.5 + 1.1, hw: 2.5, hd: 1.1 });
+    } else if (store.style === 'twin_tanks') {
+      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.5, hd: sd * 0.5 + 0.5 });
+      obstacleBoxes.push({ cx: sx - 2.5, cz: sz - 6.9, hw: 4.3, hd: 2.0 });
+    } else if (store.style === 'chimney_hall') {
+      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.1, hd: sd * 0.5 + 0.1 });
+      obstacleBoxes.push({ cx: sx + sw * 0.5 + 0.85, cz: sz, hw: 1.0, hd: 2.5 });
+    } else {
+      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.1, hd: sd * 0.5 + 0.1 });
+    }
+
     scene.add(group);
     const [ox, oy, oz] = store.labelOffset ?? [0, 0, 0];
     storeLabelAnchors[store.id] = new THREE.Vector3(sx + ox, sh + 2.2 + oy, sz + oz);
   }
 
-  // ==================== LUSH SYCAMORE TREES (COLLISION-FREE), PRAYER FLAGS & WARM STREETLAMPS ====================
+  // ==================== LUSH SYCAMORE TREES (STRICTLY ON SIDEWALK CURBS), PRAYER FLAGS & STREETLAMPS ====================
   const treeCoords: [number, number, number][] = [
-    // East Main Tree-Lined Avenue (法桐林荫大道 — strictly outside shop entrances & stages)
-    [8.2, 40, 1.08], [19.2, 39, 1.05], [8.2, 25, 1.02], [8.2, 10, 1.06],
-    [8.2, -3, 1.02], [8.2, -14, 1.0], [19.2, -25, 1.05], [8.2, -28, 0.98],
-    // West Coffee Alley & Railway Tree Buffer (clear of doorways & craft market)
-    [-25.5, 22, 1.08], [-25.5, 7, 1.05], [-25.5, -6, 1.02], [-25.5, -26, 1.05],
-    [-42, 18, 1.2], [-43, 4, 1.18], [-44, -12, 1.2], [-45, -28, 1.18],
-    // Perimeter & Open Plazas (NO trees blocking stages, signs, or tanks!)
-    [-15, 43, 1.05], [22, 39, 1.1], [35, 24, 1.08], [35, -22, 1.08], [-10, -42, 1.1],
+    // East Main Boulevard sidewalk curb (x = 9.0 & 18.2 -> 4.5m clear of x = 13.5 center!)
+    [9.0, 41, 1.05], [18.2, 40, 1.02], [9.0, 26, 1.0], [9.0, 18, 1.02],
+    [9.0, 1, 1.0], [9.0, -9, 0.98], [18.2, -23, 1.02], [9.0, -25, 0.96],
+    // West Alley sidewalk curb (x = -28.8 -> 3.8m clear of x = -25.0 center & clear of all doorways!)
+    [-28.8, 23, 1.05], [-28.8, 3, 1.02], [-28.8, -4, 1.0], [-28.8, -23, 1.02],
+    // Railway Tree Buffer & Outer Perimeter
+    [-43, 18, 1.18], [-44, 4, 1.15], [-44, -12, 1.18], [-45, -28, 1.15],
+    [-16, 43, 1.05], [24, 40, 1.08], [36, 24, 1.05], [36, -22, 1.05], [-10, -43, 1.08],
   ];
   treeCoords.forEach(([tx, tz, sc], idx) => {
     const tree = createSycamoreTree(sc, idx, matTrunk, matRawConcrete, matLeafBough);
     tree.position.set(tx, 0, tz);
     scene.add(tree);
+    obstacleCircles.push({ cx: tx, cz: tz, r: 0.95 });
   });
 
   // Colorful Tibetan-style Prayer Flags / Bunting Strings across alleys (seen in Douyin slide 12!)
@@ -1483,15 +1531,16 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       nightGlowGroup.add(b);
     }
   }
-  // Vintage warm glowing streetlamp globes along main avenues
+  // Vintage warm glowing streetlamp globes strictly on sidewalk curbs
   const lampPositions: [number, number][] = [
-    [9, 34], [18, 20], [9, 4], [18, -12], [9, -28], [-12, -20], [-24, 14], [-24, -10],
+    [9.4, 30], [18.0, 20], [9.4, 4], [18.0, -12], [9.4, -29], [-12, -18.2], [-28.4, 17], [-28.4, -8],
   ];
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#ffe49e' });
   for (const [lx, lz] of lampPositions) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.4, 8), matBlackSteel);
     pole.position.set(lx, 2.7, lz);
     scene.add(pole);
+    obstacleCircles.push({ cx: lx, cz: lz, r: 0.35 });
     const globe = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), lampHeadMat);
     globe.position.set(lx, 5.55, lz);
     nightGlowGroup.add(globe);
@@ -1524,5 +1573,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     streetLampLights,
     redLanternMat,
     neonSignMats,
+    obstacleBoxes,
+    obstacleCircles,
   };
 }

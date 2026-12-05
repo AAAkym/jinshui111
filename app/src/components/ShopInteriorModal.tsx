@@ -288,6 +288,11 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
     scene.add(npcGroup);
 
     // ==================== CATEGORY-SPECIFIC 3D INTERIOR PROPS ====================
+    const interiorBoxes: { cx: number; cz: number; hw: number; hd: number }[] = [
+      // Main service counter
+      { cx: 0, cz: -2.9, hw: 2.5, hd: 0.7 },
+    ];
+
     if (store.category === '文创手作') {
       // Wooden display shelves on left & right + colorful中州肥皂 gift boxes + indigo tie-dye banners + DIY table!
       for (const sx of [-4.7, 4.7]) {
@@ -295,6 +300,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
         shelfFrame.position.set(sx, 1.6, -0.4);
         shelfFrame.castShadow = true;
         scene.add(shelfFrame);
+        interiorBoxes.push({ cx: sx, cz: -0.4, hw: 0.6, hd: 2.4 });
 
         const boxColors = ['#ef4444', '#38bdf8', '#eab308', '#10b981', '#f97316'];
         for (let tier = 0; tier < 3; tier++) {
@@ -335,6 +341,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
       diyTable.position.set(-2.2, 0.41, 0.6);
       diyTable.castShadow = true;
       scene.add(diyTable);
+      interiorBoxes.push({ cx: -2.2, cz: 0.6, hw: 1.45, hd: 0.85 });
     } else if (store.category === '餐饮夜市') {
       // Red lanterns + wooden dining tables + stools + glowing grill hood!
       const lanternMat = new THREE.MeshStandardMaterial({
@@ -357,6 +364,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
         tbl.position.set(tx, 0.39, tz);
         tbl.castShadow = true;
         scene.add(tbl);
+        interiorBoxes.push({ cx: tx, cz: tz + 0.25, hw: 0.95, hd: 0.92 });
         for (const ox of [-0.6, 0.6]) {
           const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.46, 10), darkWoodMat);
           stool.position.set(tx + ox, 0.23, tz + 0.85);
@@ -384,6 +392,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
         const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 0.78, 8), steelMat);
         leg.position.set(tx, 0.39, tz);
         scene.add(leg);
+        interiorBoxes.push({ cx: tx, cz: tz, hw: 0.82, hd: 0.82 });
       }
     } else {
       // Cultural / Museum Gallery: Vintage 1952 teal soap machine exhibit on pedestal + framed gallery art!
@@ -391,6 +400,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
       ped.position.set(-2.6, 0.3, 0.4);
       ped.castShadow = true;
       scene.add(ped);
+      interiorBoxes.push({ cx: -2.6, cz: 0.4, hw: 1.15, hd: 0.85 });
       const machineMat = new THREE.MeshStandardMaterial({
         color: '#0d9488',
         metalness: 0.65,
@@ -467,8 +477,23 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
         mx /= len;
         mz /= len;
         const speed = 3.4;
-        const nx = THREE.MathUtils.clamp(mascot.root.position.x + mx * speed * dt, -4.3, 4.3);
-        const nz = THREE.MathUtils.clamp(mascot.root.position.z + mz * speed * dt, -1.7, 4.2);
+        let nx = THREE.MathUtils.clamp(mascot.root.position.x + mx * speed * dt, -4.5, 4.5);
+        let nz = THREE.MathUtils.clamp(mascot.root.position.z + mz * speed * dt, -1.65, 4.25);
+        const r = 0.66;
+        for (const b of interiorBoxes) {
+          const dx = nx - b.cx;
+          const dz = nz - b.cz;
+          const hw = b.hw + r;
+          const hd = b.hd + r;
+          if (Math.abs(dx) < hw && Math.abs(dz) < hd) {
+            const ox = hw - Math.abs(dx);
+            const oz = hd - Math.abs(dz);
+            if (ox < oz) nx += dx >= 0 ? ox : -ox;
+            else nz += dz >= 0 ? oz : -oz;
+          }
+        }
+        nx = THREE.MathUtils.clamp(nx, -4.5, 4.5);
+        nz = THREE.MathUtils.clamp(nz, -1.65, 4.25);
         mascot.root.position.set(nx, 0, nz);
         const targetYaw = Math.atan2(mx, mz);
         // Shortest-angle smooth turn

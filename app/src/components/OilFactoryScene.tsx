@@ -21,7 +21,11 @@ import type {
   SimulationSnapshot,
   StoreHourlyMetrics,
 } from '../engine/simulation';
-import { buildOilFactoryWorld } from '../scene/buildOilFactoryWorld';
+import {
+  buildOilFactoryWorld,
+  type SolidBoxObstacle,
+  type SolidCircleObstacle,
+} from '../scene/buildOilFactoryWorld';
 import { createBurgerMascot } from '../scene/createBurgerMascot';
 import {
   createContactAOTexture,
@@ -242,11 +246,11 @@ const CAMERA_PRESETS: Record<
   // Street-level viral Douyin shot: frames ALL 5 "稷黍稻麦菽" silos + red lanterns + blue culvert pipes cleanly!
   silos: { pos: [-16, 9.5, 20], target: [26, 8.8, 14] },
   // Side-by-side framing of BOTH "天荒地老" & "你烧我燎" rusted tanks + golden crown + 47m Chimney behind!
-  tanks: { pos: [-8, 10.5, 19], target: [2, 7.2, -4] },
+  tanks: { pos: [-7, 10.5, 19], target: [3, 7.2, -3] },
   // Looking north down the East tree-lined avenue under "华夏" pipe gantry toward 47m Chimney
-  chimney: { pos: [12, 13, 14], target: [13, 15, -33] },
+  chimney: { pos: [13.5, 13, 14], target: [16, 15, -33] },
   // Framing the 150m terracotta-end long hall + 荒荒岛 coffee alley + prayer flags
-  west_alley: { pos: [-48, 22, 30], target: [-20, 4.5, 4] },
+  west_alley: { pos: [-48, 22, 30], target: [-22, 4.5, 4] },
 };
 
 interface CrowdAgent {
@@ -254,8 +258,7 @@ interface CrowdAgent {
   t: number;
   speed: number;
   dir: 1 | -1;
-  offsetX: number;
-  offsetZ: number;
+  laneOffset: number;
   isColdStream: boolean;
 }
 
@@ -312,9 +315,9 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   onNearStoreRef.current = onNearStoreChange;
   onAutoWalkArrivedRef.current = onAutoWalkArrived;
 
-  // Player mascot persistent state across mode switches
+  // Player mascot persistent state across mode switches (spawns in center of East Main Boulevard)
   const playerStateRef = useRef({
-    pos: new THREE.Vector3(12, 0.12, 40),
+    pos: new THREE.Vector3(13.5, 0.12, 41),
     yaw: 0, // 0 = looking North (-Z) up East Tree-Lined Avenue!
     pitch: 0.08,
     autoWalking: false,
@@ -348,8 +351,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     const store = STORE_MAP[focusStoreRequest.storeId];
     if (!store) return;
     if (roamModeRef.current) {
-      // In roam mode, teleport mascot right to that store's front entrance!
-      playerStateRef.current.pos.set(store.entrancePos[0], 0.12, store.entrancePos[2] + 2.2);
+      // In roam mode, teleport mascot right to that store's verified obstacle-free entrance spot!
+      const [ex, , ez] = store.entrancePos;
+      playerStateRef.current.pos.set(ex, 0.12, ez);
+      playerStateRef.current.yaw = Math.atan2(ex - store.position[0], ez - store.position[2]);
       playerStateRef.current.autoWalking = false;
       return;
     }
@@ -365,7 +370,9 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     if (!teleportStoreRequest) return;
     const store = STORE_MAP[teleportStoreRequest.storeId];
     if (!store) return;
-    playerStateRef.current.pos.set(store.entrancePos[0], 0.12, store.entrancePos[2] + 2.0);
+    const [ex, , ez] = store.entrancePos;
+    playerStateRef.current.pos.set(ex, 0.12, ez);
+    playerStateRef.current.yaw = Math.atan2(ex - store.position[0], ez - store.position[2]);
     playerStateRef.current.autoWalking = false;
   }, [teleportStoreRequest]);
 
@@ -641,6 +648,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       roughness: 0.45,
     });
 
+    const signpostCircles: SolidCircleObstacle[] = [];
     for (const edge of STREET_EDGES) {
       if (!edge.isColdCorridor) continue;
       const a = wpMap[edge.from].pos;
@@ -650,27 +658,33 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       const len = va.distanceTo(vb);
       const mid = va.clone().add(vb).multiplyScalar(0.5);
 
-      // Warm recessed brass/amber ground light strip
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, len * 0.92), neonStripMat);
+      // Warm recessed brass/amber ground light strip flush on pavement
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.05, len * 0.92), neonStripMat);
       strip.position.copy(mid);
       strip.lookAt(vb);
       neonCorridorGroup.add(strip);
 
-      // Vintage iron wayfinding lamp post + directional plaque
+      // Place vintage iron wayfinding signpost strictly on perpendicular sidewalk shoulder (never on road!)
+      const isEastWest = Math.abs(vb.x - va.x) >= Math.abs(vb.z - va.z);
+      const signX = isEastWest ? mid.x : mid.x + 2.5;
+      const signZ = isEastWest ? mid.z + (mid.z >= 0 ? 2.6 : -2.6) : mid.z;
+      signpostCircles.push({ cx: signX, cz: signZ, r: 0.42 });
+
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.4, 8), signpostPoleMat);
-      pole.position.set(mid.x + 1.4, 1.7, mid.z);
+      pole.position.set(signX, 1.7, signZ);
       pole.castShadow = true;
       neonCorridorGroup.add(pole);
 
       const plaque = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 0.1), signpostPlaqueMat);
-      plaque.position.set(mid.x + 1.4, 2.95, mid.z);
+      plaque.position.set(signX, 2.95, signZ);
+      if (!isEastWest) plaque.rotation.y = Math.PI / 2;
       neonCorridorGroup.add(plaque);
 
       const bulb = new THREE.Mesh(
         new THREE.SphereGeometry(0.18, 8, 8),
         new THREE.MeshBasicMaterial({ color: '#fde68a' })
       );
-      bulb.position.set(mid.x + 1.4, 3.48, mid.z);
+      bulb.position.set(signX, 3.48, signZ);
       neonCorridorGroup.add(bulb);
     }
     interventionsGroup.add(neonCorridorGroup);
@@ -892,13 +906,16 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       return g;
     }
 
+    // Placed in dedicated open courtyard bays completely clear of every walking street & doorway!
     const tanksPopup = createRealisticFolkStage('双子罐 · 民谣木舞台');
-    tanksPopup.position.set(-5.5, 0, 14);
+    tanksPopup.position.set(1.5, 0, 18.5);
     interventionsGroup.add(tanksPopup);
+    const tanksPopupBox: SolidBoxObstacle = { cx: 1.5, cz: 18.8, hw: 3.9, hd: 3.3 };
 
     const northPopup = createRealisticCraftMarket('西巷 · 非遗手作市集');
-    northPopup.position.set(-18, 0, -20);
+    northPopup.position.set(-16.5, 0, -25.0);
     interventionsGroup.add(northPopup);
+    const northPopupBox: SolidBoxObstacle = { cx: -16.5, cz: -25.0, hw: 5.0, hd: 2.5 };
 
     // ==================== 3D NAVIGATION ROUTE OVERLAY ====================
     const routeGroup = new THREE.Group();
@@ -917,17 +934,34 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       routeBeacon = null;
 
       if (!route || route.points.length < 2) return;
-      const vecs = route.points.map((p) => new THREE.Vector3(p[0], 0.85, p[2]));
-      routeCurve = new THREE.CatmullRomCurve3(vecs);
+      // Crisp piecewise-linear corner rounding so 3D route ribbon NEVER bows out into corners/walls!
+      const vecs: THREE.Vector3[] = [];
+      for (let i = 0; i < route.points.length; i++) {
+        const cur = new THREE.Vector3(route.points[i][0], 0.42, route.points[i][2]);
+        if (i > 0 && i < route.points.length - 1) {
+          const prev = new THREE.Vector3(route.points[i - 1][0], 0.42, route.points[i - 1][2]);
+          const next = new THREE.Vector3(route.points[i + 1][0], 0.42, route.points[i + 1][2]);
+          const dPrev = cur.distanceTo(prev);
+          const dNext = cur.distanceTo(next);
+          if (dPrev > 1.8 && dNext > 1.8) {
+            vecs.push(cur.clone().lerp(prev, Math.min(0.25, 1.1 / dPrev)));
+            vecs.push(cur);
+            vecs.push(cur.clone().lerp(next, Math.min(0.25, 1.1 / dNext)));
+            continue;
+          }
+        }
+        vecs.push(cur);
+      }
+      routeCurve = new THREE.CatmullRomCurve3(vecs, false, 'centripetal', 0.15);
       routeGroup.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(routeCurve, 56, 0.34, 10, false),
+          new THREE.TubeGeometry(routeCurve, 72, 0.28, 10, false),
           new THREE.MeshBasicMaterial({ color: '#34d399' })
         )
       );
       routeGroup.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(routeCurve, 56, 0.68, 10, false),
+          new THREE.TubeGeometry(routeCurve, 72, 0.56, 10, false),
           new THREE.MeshBasicMaterial({
             color: '#10b981',
             transparent: true,
@@ -937,7 +971,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         )
       );
       routeBeacon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.82, 14, 14),
+        new THREE.SphereGeometry(0.68, 14, 14),
         new THREE.MeshBasicMaterial({ color: '#ecfdf5' })
       );
       routeGroup.add(routeBeacon);
@@ -988,18 +1022,15 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       );
     };
 
-    const resolveStreetCollision = (nx: number, nz: number): [number, number] => {
-      let cx = THREE.MathUtils.clamp(nx, -44, 42);
-      let cz = THREE.MathUtils.clamp(nz, -43, 47);
-      const radius = 0.85;
-      for (const st of STORES) {
-        // Open-air canopies/plazas (S03 Zhuque market) allow strolling right among the tents!
-        if (st.style === 'zhuque_market') continue;
-        const [bx, , bz] = st.position;
-        const halfW = st.size[0] * 0.44 + radius;
-        const halfD = st.size[2] * 0.44 + radius;
-        const dx = cx - bx;
-        const dz = cz - bz;
+    const resolveStreetCollision = (nx: number, nz: number, radius = 0.82): [number, number] => {
+      let cx = THREE.MathUtils.clamp(nx, -42.2, 41.5);
+      let cz = THREE.MathUtils.clamp(nz, -42.5, 47.5);
+
+      const pushOutOfBox = (b: SolidBoxObstacle) => {
+        const halfW = b.hw + radius;
+        const halfD = b.hd + radius;
+        const dx = cx - b.cx;
+        const dz = cz - b.cz;
         if (Math.abs(dx) < halfW && Math.abs(dz) < halfD) {
           const overlapX = halfW - Math.abs(dx);
           const overlapZ = halfD - Math.abs(dz);
@@ -1009,6 +1040,35 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
             cz += dz >= 0 ? overlapZ : -overlapZ;
           }
         }
+      };
+
+      const pushOutOfCircle = (c: SolidCircleObstacle) => {
+        const minR = c.r + radius;
+        const dx = cx - c.cx;
+        const dz = cz - c.cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist < minR) {
+          if (dist < 0.001) {
+            cx += minR;
+          } else {
+            const push = minR - dist;
+            cx += (dx / dist) * push;
+            cz += (dz / dist) * push;
+          }
+        }
+      };
+
+      // Two relaxation passes guarantee clean corner sliding without penetration
+      for (let pass = 0; pass < 2; pass++) {
+        for (const b of world.obstacleBoxes) pushOutOfBox(b);
+        if (interventionsGroup.visible && tanksPopup.visible) pushOutOfBox(tanksPopupBox);
+        if (interventionsGroup.visible && northPopup.visible) pushOutOfBox(northPopupBox);
+        for (const c of world.obstacleCircles) pushOutOfCircle(c);
+        if (interventionsGroup.visible && neonCorridorGroup.visible) {
+          for (const sc of signpostCircles) pushOutOfCircle(sc);
+        }
+        cx = THREE.MathUtils.clamp(cx, -42.2, 41.5);
+        cz = THREE.MathUtils.clamp(cz, -42.5, 47.5);
       }
       return [cx, cz];
     };
@@ -1040,13 +1100,15 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     const agents: CrowdAgent[] = Array.from({ length: CROWD_COUNT }, (_, i) => {
       const isColdStream = i >= 165;
       const pool = isColdStream ? coldEdgeIndices : hotEdgeIndices;
+      // Strictly sidewalk-flank lateral offsets (±1.15m .. ±1.79m) leaving wide central walking lane clear & zero wall clipping!
+      const sideSign = i % 2 === 0 ? 1 : -1;
+      const laneMag = 1.15 + ((i * 17) % 5) * 0.16;
       return {
         edgeIdx: pool[i % pool.length],
         t: (i * 0.137) % 1,
         speed: 0.10 + ((i * 19) % 10) * 0.013,
         dir: i % 2 === 0 ? 1 : -1,
-        offsetX: (((i * 29) % 11) - 5) * 0.38,
-        offsetZ: (((i * 41) % 11) - 5) * 0.38,
+        laneOffset: sideSign * laneMag,
         isColdStream,
       };
     });
@@ -1184,8 +1246,9 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
               }
               const curIdx = Math.min(ps.autoSegIdx, pts.length - 1);
               const nextIdx = Math.min(curIdx + 1, pts.length - 1);
-              const px = THREE.MathUtils.lerp(pts[curIdx][0], pts[nextIdx][0], ps.autoSegT);
-              const pz = THREE.MathUtils.lerp(pts[curIdx][2], pts[nextIdx][2], ps.autoSegT);
+              const rawPx = THREE.MathUtils.lerp(pts[curIdx][0], pts[nextIdx][0], ps.autoSegT);
+              const rawPz = THREE.MathUtils.lerp(pts[curIdx][2], pts[nextIdx][2], ps.autoSegT);
+              const [px, pz] = resolveStreetCollision(rawPx, rawPz, 0.82);
               ps.pos.set(px, 0.12, pz);
               speedRatio = 1.1;
 
@@ -1226,14 +1289,26 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
           );
           camera.lookAt(lookAtPt);
         } else {
-          const camDist = 6.2;
-          const camH = Math.max(1.25, 2.75 + Math.sin(ps.pitch) * 3.2);
+          let camDist = 6.2;
+          const camH = Math.max(1.35, 2.75 + Math.sin(ps.pitch) * 3.2);
+          // Pull chase camera closer if a building wall sits behind the mascot
+          for (let sample = 0.25; sample <= 1.0; sample += 0.15) {
+            const sx = ps.pos.x + Math.sin(ps.yaw) * (6.2 * sample);
+            const sz = ps.pos.z + Math.cos(ps.yaw) * (6.2 * sample);
+            const hitBuilding = world.obstacleBoxes.some(
+              (b) => Math.abs(sx - b.cx) < b.hw + 0.45 && Math.abs(sz - b.cz) < b.hd + 0.45
+            );
+            if (hitBuilding) {
+              camDist = Math.max(2.2, 6.2 * (sample - 0.15));
+              break;
+            }
+          }
           const desiredCam = new THREE.Vector3(
             ps.pos.x + Math.sin(ps.yaw) * camDist,
             camH,
             ps.pos.z + Math.cos(ps.yaw) * camDist
           );
-          camera.position.lerp(desiredCam, 0.22);
+          camera.position.lerp(desiredCam, 0.24);
           camera.lookAt(ps.pos.x, 1.58 - Math.sin(ps.pitch) * 1.3, ps.pos.z);
         }
 
@@ -1393,7 +1468,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         const congRing = world.storeCongestionRings[sc.store.id];
         const qBar = world.storeQueueBars[sc.store.id];
         if (congRing && qBar) {
-          if (m.queueCount >= 8) {
+          if (!isRoam && m.queueCount >= 8) {
             const cMat = congRing.material as THREE.MeshBasicMaterial;
             cMat.color.setHex(m.status === 'overloaded' ? 0xef4444 : 0xf59e0b);
             const pulse = (elapsed * 1.4) % 1;
@@ -1488,10 +1563,36 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
           const edge = STREET_EDGES[edgeIndex];
           const a = wpMap[edge.from].pos;
           const b = wpMap[edge.to].pos;
-          const px = THREE.MathUtils.lerp(a[0], b[0], ag.t) + ag.offsetX;
-          const pz = THREE.MathUtils.lerp(a[2], b[2], ag.t) + ag.offsetZ;
+          const segDx = b[0] - a[0];
+          const segDz = b[2] - a[2];
+          const segLen = Math.max(0.01, Math.hypot(segDx, segDz));
+          const perpX = -segDz / segLen;
+          const perpZ = segDx / segLen;
+
+          let px = THREE.MathUtils.lerp(a[0], b[0], ag.t) + perpX * ag.laneOffset;
+          let pz = THREE.MathUtils.lerp(a[2], b[2], ag.t) + perpZ * ag.laneOffset;
+
+          // Dynamic pedestrian yielding around Burger Mascot so characters NEVER walk through each other!
+          if (isRoam) {
+            const dxP = px - ps.pos.x;
+            const dzP = pz - ps.pos.z;
+            const distP = Math.hypot(dxP, dzP);
+            const avoidRadius = 2.75;
+            if (distP < avoidRadius) {
+              if (distP < 0.001) {
+                px += perpX * avoidRadius;
+                pz += perpZ * avoidRadius;
+              } else {
+                const push = avoidRadius - distP;
+                px += (dxP / distP) * push;
+                pz += (dzP / distP) * push;
+              }
+              [px, pz] = resolveStreetCollision(px, pz, 0.35);
+            }
+          }
 
           dummy.position.set(px, 0.14 + Math.abs(Math.sin(elapsed * 7 + i)) * 0.08, pz);
+          dummy.rotation.y = Math.atan2(segDx * ag.dir, segDz * ag.dir);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           crowdMesh.setMatrixAt(i, dummy.matrix);
