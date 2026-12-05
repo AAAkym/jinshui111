@@ -499,39 +499,71 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     const interventionsGroup = new THREE.Group();
     scene.add(interventionsGroup);
 
-    // 1) Illuminated Cold-Alley Neon Wayfinding Corridors
+    // 1) Realistic Industrial Wayfinding Guide Strips & Vintage Iron Signposts
     const neonCorridorGroup = new THREE.Group();
     const wpMap = Object.fromEntries(STREET_WAYPOINTS.map((w) => [w.id, w]));
     const neonStripMat = new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: '#fbbf24',
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.82,
     });
+    const signpostPoleMat = new THREE.MeshStandardMaterial({
+      color: '#27272a',
+      roughness: 0.5,
+      metalness: 0.75,
+    });
+    const signpostPlaqueTex = createSignTexture('← 文创冷巷 · 导视', {
+      width: 256,
+      height: 80,
+      bg: '#451a03',
+      border: '#f59e0b',
+      color: '#fef3c7',
+      glow: '#f97316',
+      fontSize: 28,
+    });
+    const signpostPlaqueMat = new THREE.MeshStandardMaterial({
+      map: signpostPlaqueTex,
+      emissiveMap: signpostPlaqueTex,
+      emissive: new THREE.Color('#f59e0b'),
+      emissiveIntensity: 0.85,
+      roughness: 0.45,
+    });
+
     for (const edge of STREET_EDGES) {
       if (!edge.isColdCorridor) continue;
       const a = wpMap[edge.from].pos;
       const b = wpMap[edge.to].pos;
-      const va = new THREE.Vector3(a[0], 0.28, a[2]);
-      const vb = new THREE.Vector3(b[0], 0.28, b[2]);
+      const va = new THREE.Vector3(a[0], 0.24, a[2]);
+      const vb = new THREE.Vector3(b[0], 0.24, b[2]);
       const len = va.distanceTo(vb);
       const mid = va.clone().add(vb).multiplyScalar(0.5);
 
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, len), neonStripMat);
+      // Warm recessed brass/amber ground light strip
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, len * 0.92), neonStripMat);
       strip.position.copy(mid);
       strip.lookAt(vb);
       neonCorridorGroup.add(strip);
 
-      // Glowing wayfinding light post at midpoint
-      const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 3.2, 0.28),
-        new THREE.MeshBasicMaterial({ color: '#06b6d4' })
+      // Vintage iron wayfinding lamp post + directional plaque
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.4, 8), signpostPoleMat);
+      pole.position.set(mid.x + 1.4, 1.7, mid.z);
+      pole.castShadow = true;
+      neonCorridorGroup.add(pole);
+
+      const plaque = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 0.1), signpostPlaqueMat);
+      plaque.position.set(mid.x + 1.4, 2.95, mid.z);
+      neonCorridorGroup.add(plaque);
+
+      const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 8, 8),
+        new THREE.MeshBasicMaterial({ color: '#fde68a' })
       );
-      post.position.set(mid.x, 1.6, mid.z);
-      neonCorridorGroup.add(post);
+      bulb.position.set(mid.x + 1.4, 3.48, mid.z);
+      neonCorridorGroup.add(bulb);
     }
     interventionsGroup.add(neonCorridorGroup);
 
-    const coldAlleyLight = new THREE.PointLight('#22d3ee', 0, 42, 1.4);
+    const coldAlleyLight = new THREE.PointLight('#fbbf24', 0, 44, 1.4);
     coldAlleyLight.position.set(-24, 9, 2);
     scene.add(coldAlleyLight);
 
@@ -572,73 +604,169 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     }
     interventionsGroup.add(odArcGroup);
 
-    // 3) Pop-Up Micro-Stage at Twin Tanks Plaza & Intangible Heritage Market at North Yard
-    function createPopupStage(colorHex: string, labelText: string): THREE.Group {
+    // 3) Realistic Vintage Timber Folk Stage (双子罐) & Canvas Craft Stalls (西巷非遗微市集)
+    const stageWoodMat = new THREE.MeshStandardMaterial({ color: '#5c3d2e', roughness: 0.88 });
+    const stageTrimMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.45, metalness: 0.75 });
+    const warmBulbMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
+
+    function createRealisticFolkStage(labelText: string): THREE.Group {
       const g = new THREE.Group();
-      const stageBase = new THREE.Mesh(
-        new THREE.CylinderGeometry(3.8, 4.2, 0.7, 24),
-        new THREE.MeshStandardMaterial({
-          color: '#1e1b4b',
-          emissive: new THREE.Color(colorHex),
-          emissiveIntensity: 0.55,
-        })
-      );
-      stageBase.position.y = 0.35;
-      g.add(stageBase);
+      // Raised weathered wooden deck + front steps
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.65, 5.4), stageWoodMat);
+      deck.position.y = 0.33;
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      g.add(deck);
 
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(4.0, 0.14, 10, 32),
-        new THREE.MeshBasicMaterial({ color: colorHex })
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.75;
-      g.add(ring);
+      const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.32, 0.8), stageWoodMat);
+      step.position.set(0, 0.16, 3.0);
+      g.add(step);
 
-      const arch = new THREE.Mesh(
-        new THREE.TorusGeometry(3.5, 0.16, 8, 24, Math.PI),
-        new THREE.MeshBasicMaterial({ color: colorHex })
-      );
-      arch.position.y = 0.75;
-      g.add(arch);
+      // Industrial black steel lighting gantry truss
+      for (const px of [-3.3, 3.3]) {
+        for (const pz of [-2.3, 2.3]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 4.2, 8), stageTrimMat);
+          post.position.set(px, 2.4, pz);
+          post.castShadow = true;
+          g.add(post);
+        }
+      }
+      const topFront = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.18, 0.18), stageTrimMat);
+      topFront.position.set(0, 4.45, 2.3);
+      g.add(topFront);
+      const topBack = topFront.clone();
+      topBack.position.set(0, 4.45, -2.3);
+      g.add(topBack);
 
-      const beam = new THREE.Mesh(
-        new THREE.ConeGeometry(4.0, 10.5, 20, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: colorHex,
-          transparent: true,
-          opacity: 0.16,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        })
+      // Warm Edison festoon string bulbs across gantry
+      for (let bx = -2.8; bx <= 2.8; bx += 0.8) {
+        const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), warmBulbMat);
+        b1.position.set(bx, 4.28, 2.3);
+        g.add(b1);
+        const b2 = b1.clone();
+        b2.position.set(bx, 4.28, -2.3);
+        g.add(b2);
+      }
+
+      // Vintage PA speaker stacks + wooden backdrop + mic stand
+      const backdrop = new THREE.Mesh(
+        new THREE.BoxGeometry(5.6, 2.4, 0.22),
+        new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.82 })
       );
-      beam.position.y = 5.9;
-      beam.rotation.x = Math.PI;
-      g.add(beam);
+      backdrop.position.set(0, 1.85, -2.1);
+      backdrop.castShadow = true;
+      g.add(backdrop);
+
+      for (const sx of [-2.7, 2.7]) {
+        const spk = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.35, 0.65), stageTrimMat);
+        spk.position.set(sx, 1.32, 1.4);
+        spk.castShadow = true;
+        g.add(spk);
+      }
 
       const bTex = createSignTexture(labelText, {
         width: 384,
         height: 96,
-        bg: '#0f172a',
-        border: colorHex,
-        color: '#ffffff',
-        glow: colorHex,
+        bg: '#451a03',
+        border: '#f59e0b',
+        color: '#fef3c7',
+        glow: '#f97316',
         fontSize: 32,
       });
-      const badge = new THREE.Mesh(
-        new THREE.PlaneGeometry(6.2, 1.55),
-        new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
-      );
-      badge.position.y = 5.1;
+      const signMat = new THREE.MeshStandardMaterial({
+        map: bTex,
+        emissiveMap: bTex,
+        emissive: new THREE.Color('#f59e0b'),
+        emissiveIntensity: 0.75,
+      });
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.15, 0.16), signMat);
+      badge.position.set(0, 4.95, 2.3);
       g.add(badge);
+
+      const stageLight = new THREE.PointLight('#fbbf24', 18, 16, 1.6);
+      stageLight.position.set(0, 4.0, 0.5);
+      g.add(stageLight);
       return g;
     }
 
-    const tanksPopup = createPopupStage('#a855f7', '双子罐 · 民谣快闪舞台');
-    tanksPopup.position.set(-6, 0, 15);
+    function createRealisticCraftMarket(labelText: string): THREE.Group {
+      const g = new THREE.Group();
+      const canvasMat = new THREE.MeshStandardMaterial({ color: '#f5ebd6', roughness: 0.85 });
+      const tableGlowMat = new THREE.MeshStandardMaterial({
+        color: '#fde68a',
+        emissive: new THREE.Color('#f59e0b'),
+        emissiveIntensity: 0.55,
+      });
+
+      const baseDeck = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.25, 4.6), stageWoodMat);
+      baseDeck.position.y = 0.13;
+      baseDeck.receiveShadow = true;
+      g.add(baseDeck);
+
+      // 3 cozy timber-and-cream-canvas artisan stalls with red lanterns
+      for (const ox of [-3.1, 0, 3.1]) {
+        const stall = new THREE.Group();
+        stall.position.set(ox, 0.25, 0);
+        for (const px of [-1.15, 1.15]) {
+          for (const pz of [-1.1, 1.1]) {
+            const p = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.4, 0.1), stageWoodMat);
+            p.position.set(px, 1.2, pz);
+            stall.add(p);
+          }
+        }
+        const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.85, 0.85, 4), canvasMat);
+        canopy.rotation.y = Math.PI / 4;
+        canopy.position.y = 2.75;
+        canopy.castShadow = true;
+        stall.add(canopy);
+
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.9, 0.95), stageWoodMat);
+        counter.position.set(0, 0.45, 0.2);
+        stall.add(counter);
+
+        const displayTop = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.75), tableGlowMat);
+        displayTop.position.set(0, 0.94, 0.2);
+        stall.add(displayTop);
+
+        const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), world.redLanternMat);
+        lantern.position.set(0, 2.15, 1.12);
+        stall.add(lantern);
+
+        g.add(stall);
+      }
+
+      const bTex = createSignTexture(labelText, {
+        width: 384,
+        height: 96,
+        bg: '#7c2d12',
+        border: '#fbbf24',
+        color: '#fffbeb',
+        glow: '#f59e0b',
+        fontSize: 32,
+      });
+      const badge = new THREE.Mesh(
+        new THREE.BoxGeometry(5.4, 1.1, 0.16),
+        new THREE.MeshStandardMaterial({
+          map: bTex,
+          emissiveMap: bTex,
+          emissive: new THREE.Color('#f59e0b'),
+          emissiveIntensity: 0.7,
+        })
+      );
+      badge.position.set(0, 3.85, 1.2);
+      g.add(badge);
+
+      const marketLight = new THREE.PointLight('#fbbf24', 16, 15, 1.6);
+      marketLight.position.set(0, 3.5, 0.8);
+      g.add(marketLight);
+      return g;
+    }
+
+    const tanksPopup = createRealisticFolkStage('双子罐 · 民谣木舞台');
+    tanksPopup.position.set(-5.5, 0, 14);
     interventionsGroup.add(tanksPopup);
 
-    const northPopup = createPopupStage('#10b981', '西巷 · 非遗文创微市集');
+    const northPopup = createRealisticCraftMarket('西巷 · 非遗手作市集');
     northPopup.position.set(-18, 0, -20);
     interventionsGroup.add(northPopup);
 
@@ -876,8 +1004,6 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         showInt && (activeParams.popupAnchor === 'north' || activeParams.popupAnchor === 'both');
       tanksPopup.visible = showTanksPopup;
       northPopup.visible = showNorthPopup;
-      if (showTanksPopup) tanksPopup.rotation.y = Math.sin(elapsed * 0.7) * 0.25;
-      if (showNorthPopup) northPopup.rotation.y = Math.sin(elapsed * 0.7 + 1) * 0.25;
 
       // 4) Per-Store Window Glow, Congestion Rings & Queue Bars
       for (const sc of snap.stores) {

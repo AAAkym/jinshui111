@@ -388,16 +388,23 @@ export function App() {
           <div className="flex items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-900/85 p-1 backdrop-blur-md">
             {(
               [
-                ['heatmap', '热力'],
-                ['crowd', '人流'],
-                ['labels', '标签'],
-                ['interventions', '装置'],
-              ] as [keyof SceneLayers, string][]
-            ).map(([key, label]) => (
+                ['heatmap', '热力', '开关地面客流冷热分布图层'],
+                ['crowd', '人流', '开关260个动态游客人流粒子'],
+                ['labels', '标签', '开关12个店铺名称悬浮胶囊'],
+                ['interventions', '改造层', '开关推演新增的铁艺导视灯牌、金色导流飞线与木舞台/非遗市集摊位'],
+              ] as [keyof SceneLayers, string, string][]
+            ).map(([key, label, tip]) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setLayers((prev) => ({ ...prev, [key]: !prev[key] }))}
+                title={tip}
+                onClick={() => {
+                  const nextVal = !layers[key];
+                  setLayers((prev) => ({ ...prev, [key]: nextVal }));
+                  if (key === 'interventions' && nextVal && viewMode === 'baseline') {
+                    setViewMode('simulated');
+                  }
+                }}
                 className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] transition ${
                   layers[key]
                     ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/40'
