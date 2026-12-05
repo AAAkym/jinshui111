@@ -1,0 +1,16 @@
+# Dependencies & temporary build artifacts
+app/node_modules/
+app/dist/
+app/.vite/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+*.local
+
+# Keep prebuilt single-file deliverable & official templates tracked for teammates
+!deliverables/
+!official_docs/

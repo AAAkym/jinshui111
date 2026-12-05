@@ -1,0 +1,1115 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {
+  STORE_MAP,
+  STREET_EDGES,
+  STREET_WAYPOINTS,
+  type StoreNode,
+} from '../data/oilFactoryData';
+import type {
+  RouteResult,
+  SimParams,
+  SimulationSnapshot,
+  StoreHourlyMetrics,
+} from '../engine/simulation';
+import { buildOilFactoryWorld } from '../scene/buildOilFactoryWorld';
+import { createSignTexture } from '../scene/textures';
+
+export type CameraPreset = 'overview' | 'silos' | 'tanks' | 'chimney' | 'west_alley';
+
+export interface SceneLayers {
+  heatmap: boolean;
+  crowd: boolean;
+  labels: boolean;
+  interventions: boolean;
+}
+
+interface OilFactorySceneProps {
+  snapshot: SimulationSnapshot;
+  /** Supports fractional hours like 17.0, 18.5 (18:30), 20.5 (20:30) for exact photographic lighting */
+  displayHour: number;
+  viewMode: 'baseline' | 'simulated';
+  selectedStoreId: string | null;
+  onSelectStore: (id: string | null) => void;
+  activeRoute: RouteResult | null;
+  layers: SceneLayers;
+  droneCruise: boolean;
+  onCancelDroneCruise: () => void;
+  cameraPresetRequest: { preset: CameraPreset; seq: number } | null;
+  focusStoreRequest: { storeId: string; seq: number } | null;
+}
+
+interface ProjectedLabel {
+  id: string;
+  code: string;
+  shortName: string;
+  x: number;
+  y: number;
+  visible: boolean;
+  status: StoreHourlyMetrics['status'];
+  zone: StoreNode['zone'];
+  waitMins: number;
+  entryRatePct: number;
+  isOpen: boolean;
+}
+
+interface LightingKeyframe {
+  hour: number;
+  skyTop: THREE.Color;
+  skyHorizon: THREE.Color;
+  sunGlow: THREE.Color;
+  fog: THREE.Color;
+  fogDensity: number;
+  sunPos: THREE.Vector3;
+  sunColor: THREE.Color;
+  sunInt: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiInt: number;
+  nightFactor: number;
+  bloomStrength: number;
+  exposure: number;
+}
+
+const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
+  {
+    hour: 10,
+    skyTop: new THREE.Color('#3b82c4'),
+    skyHorizon: new THREE.Color('#c8e2f5'),
+    sunGlow: new THREE.Color('#fff5d6'),
+    fog: new THREE.Color('#b8d4ea'),
+    fogDensity: 0.0022,
+    sunPos: new THREE.Vector3(62, 68, 42),
+    sunColor: new THREE.Color('#fff9ed'),
+    sunInt: 2.3,
+    hemiSky: new THREE.Color('#dbeafe'),
+    hemiGround: new THREE.Color('#7c6758'),
+    hemiInt: 1.05,
+    nightFactor: 0.0,
+    bloomStrength: 0.08,
+    exposure: 1.06,
+  },
+  {
+    hour: 14,
+    skyTop: new THREE.Color('#2d72b8'),
+    skyHorizon: new THREE.Color('#bfdcf2'),
+    sunGlow: new THREE.Color('#fff8e1'),
+    fog: new THREE.Color('#b4cfe6'),
+    fogDensity: 0.002,
+    sunPos: new THREE.Vector3(24, 82, 48),
+    sunColor: new THREE.Color('#fffaf0'),
+    sunInt: 2.45,
+    hemiSky: new THREE.Color('#e0f2fe'),
+    hemiGround: new THREE.Color('#80695b'),
+    hemiInt: 1.1,
+    nightFactor: 0.0,
+    bloomStrength: 0.08,
+    exposure: 1.08,
+  },
+  {
+    // 17:00 Golden Hour — warm amber sunlight casting iconic long chimney & silo shadows!
+    hour: 17,
+    skyTop: new THREE.Color('#2b528c'),
+    skyHorizon: new THREE.Color('#f0a268'),
+    sunGlow: new THREE.Color('#ffbe6b'),
+    fog: new THREE.Color('#c98f6d'),
+    fogDensity: 0.0026,
+    sunPos: new THREE.Vector3(-76, 26, 46),
+    sunColor: new THREE.Color('#ffb259'),
+    sunInt: 2.35,
+    hemiSky: new THREE.Color('#fed7aa'),
+    hemiGround: new THREE.Color('#6b483b'),
+    hemiInt: 0.92,
+    nightFactor: 0.28,
+    bloomStrength: 0.22,
+    exposure: 1.08,
+  },
+  {
+    // 18:30 Blue Hour Dusk — pink-violet horizon, crisp red-brick detail + freshly lit neons!
+    hour: 18.5,
+    skyTop: new THREE.Color('#142047'),
+    skyHorizon: new THREE.Color('#a45a7a'),
+    sunGlow: new THREE.Color('#ff7b54'),
+    fog: new THREE.Color('#34294a'),
+    fogDensity: 0.0033,
+    sunPos: new THREE.Vector3(-82, 12, 22),
+    sunColor: new THREE.Color('#ff844b'),
+    sunInt: 1.1,
+    hemiSky: new THREE.Color('#93c5fd'),
+    hemiGround: new THREE.Color('#4b3536'),
+    hemiInt: 0.78,
+    nightFactor: 0.78,
+    bloomStrength: 0.38,
+    exposure: 1.12,
+  },
+  {
+    // 20:30 Night Peak — rich cobalt night sky (NOT dead black), warm chimney uplights & vibrant neons!
+    hour: 20.5,
+    skyTop: new THREE.Color('#091024'),
+    skyHorizon: new THREE.Color('#1d2745'),
+    sunGlow: new THREE.Color('#3b4c78'),
+    fog: new THREE.Color('#111930'),
+    fogDensity: 0.0036,
+    sunPos: new THREE.Vector3(-35, 58, -32),
+    sunColor: new THREE.Color('#93c5fd'),
+    sunInt: 0.65,
+    hemiSky: new THREE.Color('#7dd3fc'),
+    hemiGround: new THREE.Color('#45302a'),
+    hemiInt: 0.68,
+    nightFactor: 1.0,
+    bloomStrength: 0.44,
+    exposure: 1.16,
+  },
+  {
+    hour: 23,
+    skyTop: new THREE.Color('#070c1c'),
+    skyHorizon: new THREE.Color('#17203a'),
+    sunGlow: new THREE.Color('#2c3a61'),
+    fog: new THREE.Color('#0d1428'),
+    fogDensity: 0.0038,
+    sunPos: new THREE.Vector3(-25, 55, -36),
+    sunColor: new THREE.Color('#93c5fd'),
+    sunInt: 0.55,
+    hemiSky: new THREE.Color('#60a5fa'),
+    hemiGround: new THREE.Color('#3b2824'),
+    hemiInt: 0.62,
+    nightFactor: 1.0,
+    bloomStrength: 0.46,
+    exposure: 1.15,
+  },
+];
+
+function sampleLighting(hour: number) {
+  const kf = LIGHTING_KEYFRAMES;
+  if (hour <= kf[0].hour) return kf[0];
+  if (hour >= kf[kf.length - 1].hour) return kf[kf.length - 1];
+  for (let i = 0; i < kf.length - 1; i++) {
+    const a = kf[i];
+    const b = kf[i + 1];
+    if (hour >= a.hour && hour <= b.hour) {
+      const t = (hour - a.hour) / (b.hour - a.hour);
+      return {
+        hour,
+        skyTop: a.skyTop.clone().lerp(b.skyTop, t),
+        skyHorizon: a.skyHorizon.clone().lerp(b.skyHorizon, t),
+        sunGlow: a.sunGlow.clone().lerp(b.sunGlow, t),
+        fog: a.fog.clone().lerp(b.fog, t),
+        fogDensity: THREE.MathUtils.lerp(a.fogDensity, b.fogDensity, t),
+        sunPos: a.sunPos.clone().lerp(b.sunPos, t),
+        sunColor: a.sunColor.clone().lerp(b.sunColor, t),
+        sunInt: THREE.MathUtils.lerp(a.sunInt, b.sunInt, t),
+        hemiSky: a.hemiSky.clone().lerp(b.hemiSky, t),
+        hemiGround: a.hemiGround.clone().lerp(b.hemiGround, t),
+        hemiInt: THREE.MathUtils.lerp(a.hemiInt, b.hemiInt, t),
+        nightFactor: THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t),
+        bloomStrength: THREE.MathUtils.lerp(a.bloomStrength, b.bloomStrength, t),
+        exposure: THREE.MathUtils.lerp(a.exposure, b.exposure, t),
+      };
+    }
+  }
+  return kf[2];
+}
+
+const CAMERA_PRESETS: Record<
+  CameraPreset,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
+  // High cinematic 3/4 bird's-eye framing the entire 1:1 satellite footprint
+  overview: { pos: [-14, 78, 108], target: [2, 3, 2] },
+  // Street-level viral Douyin shot: frames ALL 5 "稷黍稻麦菽" silos + red lanterns + blue culvert pipes cleanly!
+  silos: { pos: [-16, 9.5, 20], target: [26, 8.8, 14] },
+  // Side-by-side framing of BOTH "天荒地老" & "你烧我燎" rusted tanks + golden crown + 47m Chimney behind!
+  tanks: { pos: [-8, 10.5, 19], target: [2, 7.2, -4] },
+  // Looking north down the East tree-lined avenue under "华夏" pipe gantry toward 47m Chimney
+  chimney: { pos: [12, 13, 14], target: [13, 15, -33] },
+  // Framing the 150m terracotta-end long hall + 荒荒岛 coffee alley + prayer flags
+  west_alley: { pos: [-48, 22, 30], target: [-20, 4.5, 4] },
+};
+
+interface CrowdAgent {
+  edgeIdx: number;
+  t: number;
+  speed: number;
+  dir: 1 | -1;
+  offsetX: number;
+  offsetZ: number;
+  isColdStream: boolean;
+}
+
+export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
+  snapshot,
+  displayHour,
+  viewMode,
+  selectedStoreId,
+  onSelectStore,
+  activeRoute,
+  layers,
+  droneCruise,
+  onCancelDroneCruise,
+  cameraPresetRequest,
+  focusStoreRequest,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+
+  const snapshotRef = useRef(snapshot);
+  const displayHourRef = useRef(displayHour);
+  const viewModeRef = useRef(viewMode);
+  const selectedIdRef = useRef(selectedStoreId);
+  const layersRef = useRef(layers);
+  const activeRouteRef = useRef(activeRoute);
+  const droneCruiseRef = useRef(droneCruise);
+  const onCancelCruiseRef = useRef(onCancelDroneCruise);
+
+  snapshotRef.current = snapshot;
+  displayHourRef.current = displayHour;
+  viewModeRef.current = viewMode;
+  selectedIdRef.current = selectedStoreId;
+  layersRef.current = layers;
+  activeRouteRef.current = activeRoute;
+  droneCruiseRef.current = droneCruise;
+  onCancelCruiseRef.current = onCancelDroneCruise;
+
+  const cameraGoalRef = useRef<{
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    active: boolean;
+  }>({
+    pos: new THREE.Vector3(...CAMERA_PRESETS.overview.pos),
+    target: new THREE.Vector3(...CAMERA_PRESETS.overview.target),
+    active: false,
+  });
+
+  useEffect(() => {
+    if (!cameraPresetRequest) return;
+    const p = CAMERA_PRESETS[cameraPresetRequest.preset];
+    cameraGoalRef.current = {
+      pos: new THREE.Vector3(...p.pos),
+      target: new THREE.Vector3(...p.target),
+      active: true,
+    };
+  }, [cameraPresetRequest]);
+
+  useEffect(() => {
+    if (!focusStoreRequest) return;
+    const store = STORE_MAP[focusStoreRequest.storeId];
+    if (!store) return;
+    const [sx, , sz] = store.position;
+    cameraGoalRef.current = {
+      pos: new THREE.Vector3(sx + (sx >= 0 ? -22 : 22), 20, sz + 26),
+      target: new THREE.Vector3(sx, 4.5, sz),
+      active: true,
+    };
+  }, [focusStoreRequest]);
+
+  useEffect(() => {
+    if (!activeRoute) return;
+    const pts = activeRoute.points;
+    if (pts.length >= 2) {
+      const mid = pts[Math.floor(pts.length / 2)];
+      cameraGoalRef.current = {
+        pos: new THREE.Vector3(mid[0] - 20, 48, mid[2] + 48),
+        target: new THREE.Vector3(mid[0], 2, mid[2]),
+        active: true,
+      };
+    }
+  }, [activeRoute]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const width = container.clientWidth || 1280;
+    const height = container.clientHeight || 760;
+
+    // ==================== SCENE, RENDERER & PMREM IBL ====================
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2('#c98f6d', 0.0026);
+
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 520);
+    camera.position.set(...CAMERA_PRESETS.overview.pos);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    // Subtle PBR Environment Reflection (IBL) for realistic metallic tanks, sky-blue vault & glass!
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.42;
+
+    // Cinematic Post-Processing (RenderPass + Selective High-Threshold UnrealBloomPass + OutputPass)
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.22, 0.52, 0.92);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.065;
+    controls.maxPolarAngle = Math.PI * 0.485;
+    controls.minDistance = 12;
+    controls.maxDistance = 195;
+    controls.target.set(...CAMERA_PRESETS.overview.target);
+
+    const cancelAutoMotion = () => {
+      cameraGoalRef.current.active = false;
+      if (droneCruiseRef.current) onCancelCruiseRef.current();
+    };
+    controls.addEventListener('start', cancelAutoMotion);
+
+    // ==================== PHYSICAL ATMOSPHERIC GRADIENT SKY DOME ====================
+    const skyUniforms = {
+      uTopColor: { value: new THREE.Color('#2b528c') },
+      uHorizonColor: { value: new THREE.Color('#f0a268') },
+      uSunColor: { value: new THREE.Color('#ffbe6b') },
+      uSunDir: { value: new THREE.Vector3(-0.7, 0.25, 0.45).normalize() },
+    };
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: skyUniforms,
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunColor;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 dir = normalize(vWorldPos);
+          float h = clamp(dir.y, 0.0, 1.0);
+          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.58));
+          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+          col += uSunColor * pow(sunDot, 22.0) * 0.45;
+          col += uSunColor * pow(sunDot, 220.0) * 0.75;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), skyMat);
+    scene.add(skyDome);
+
+    // ==================== PRIMARY SUN & HEMISPHERE LIGHTING ====================
+    const hemiLight = new THREE.HemisphereLight('#fed7aa', '#6b483b', 0.92);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight('#ffb259', 2.35);
+    sunLight.position.set(-76, 26, 46);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 260;
+    sunLight.shadow.camera.left = -82;
+    sunLight.shadow.camera.right = 82;
+    sunLight.shadow.camera.top = 82;
+    sunLight.shadow.camera.bottom = -82;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.04;
+    scene.add(sunLight);
+
+    // Subtle cool rim fill light so shadowed red-brick walls always show rich detail
+    const fillLight = new THREE.DirectionalLight('#93c5fd', 0.35);
+    fillLight.position.set(60, 40, -55);
+    scene.add(fillLight);
+
+    // ==================== BUILD 2.0 1:1 OIL FACTORY WORLD ====================
+    const world = buildOilFactoryWorld(scene);
+
+    // ==================== 3D GROUND HEATMAP LAYER ====================
+    const heatCanvas = document.createElement('canvas');
+    heatCanvas.width = 256;
+    heatCanvas.height = 256;
+    const heatCtx = heatCanvas.getContext('2d')!;
+    const heatTex = new THREE.CanvasTexture(heatCanvas);
+    const heatPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(102, 108),
+      new THREE.MeshBasicMaterial({
+        map: heatTex,
+        transparent: true,
+        opacity: 0.56,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    heatPlane.rotation.x = -Math.PI / 2;
+    heatPlane.position.set(0, 0.2, 2);
+    scene.add(heatPlane);
+
+    function redrawHeatmap(snap: SimulationSnapshot, mode: 'baseline' | 'simulated') {
+      heatCtx.clearRect(0, 0, 256, 256);
+      for (const sc of snap.stores) {
+        const m = mode === 'baseline' ? sc.currentBaseline : sc.currentSimulated;
+        if (m.passersby <= 5) continue;
+        const u = ((sc.store.position[0] + 51) / 102) * 256;
+        const v = ((sc.store.position[2] + 52) / 108) * 256;
+        const intensity = Math.min(1, m.entries / 70 + m.loadRatio * 0.28);
+        const radius = 24 + intensity * 25;
+
+        const grad = heatCtx.createRadialGradient(u, v, 2, u, v, radius);
+        if (m.status === 'overloaded') {
+          grad.addColorStop(0, `rgba(255, 50, 40, ${0.72 * intensity + 0.18})`);
+          grad.addColorStop(0.5, `rgba(255, 130, 30, ${0.42 * intensity})`);
+          grad.addColorStop(1, 'rgba(255, 130, 30, 0)');
+        } else if (m.status === 'busy') {
+          grad.addColorStop(0, `rgba(251, 146, 60, ${0.58 * intensity + 0.14})`);
+          grad.addColorStop(0.5, `rgba(250, 204, 21, ${0.3 * intensity})`);
+          grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+        } else if (m.status === 'healthy') {
+          grad.addColorStop(0, `rgba(16, 185, 129, ${0.52 * intensity + 0.16})`);
+          grad.addColorStop(0.5, `rgba(56, 189, 248, ${0.26 * intensity})`);
+          grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        } else {
+          grad.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+          grad.addColorStop(0.6, 'rgba(30, 64, 175, 0.12)');
+          grad.addColorStop(1, 'rgba(30, 64, 175, 0)');
+        }
+        heatCtx.fillStyle = grad;
+        heatCtx.beginPath();
+        heatCtx.arc(u, v, radius, 0, Math.PI * 2);
+        heatCtx.fill();
+      }
+      heatTex.needsUpdate = true;
+    }
+
+    // ==================== WHAT-IF INTERVENTION 3D PROPS ====================
+    const interventionsGroup = new THREE.Group();
+    scene.add(interventionsGroup);
+
+    // 1) Illuminated Cold-Alley Neon Wayfinding Corridors
+    const neonCorridorGroup = new THREE.Group();
+    const wpMap = Object.fromEntries(STREET_WAYPOINTS.map((w) => [w.id, w]));
+    const neonStripMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.85,
+    });
+    for (const edge of STREET_EDGES) {
+      if (!edge.isColdCorridor) continue;
+      const a = wpMap[edge.from].pos;
+      const b = wpMap[edge.to].pos;
+      const va = new THREE.Vector3(a[0], 0.28, a[2]);
+      const vb = new THREE.Vector3(b[0], 0.28, b[2]);
+      const len = va.distanceTo(vb);
+      const mid = va.clone().add(vb).multiplyScalar(0.5);
+
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, len), neonStripMat);
+      strip.position.copy(mid);
+      strip.lookAt(vb);
+      neonCorridorGroup.add(strip);
+
+      // Glowing wayfinding light post at midpoint
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 3.2, 0.28),
+        new THREE.MeshBasicMaterial({ color: '#06b6d4' })
+      );
+      post.position.set(mid.x, 1.6, mid.z);
+      neonCorridorGroup.add(post);
+    }
+    interventionsGroup.add(neonCorridorGroup);
+
+    const coldAlleyLight = new THREE.PointLight('#22d3ee', 0, 42, 1.4);
+    coldAlleyLight.position.set(-24, 9, 2);
+    scene.add(coldAlleyLight);
+
+    // 2) Cross-Coupon Parabolic OD Diversion Arcs (Hotspots -> Cold Gems)
+    const odArcGroup = new THREE.Group();
+    const odPairs: [string, string][] = [
+      ['S03', 'S09'], // 烟囱朱雀夜市 -> 非遗手作工坊
+      ['S04', 'S11'], // 白塔民谣酒馆 -> 北区旧物仓
+      ['S05', 'S10'], // 五谷筒仓市集 -> 天荒地老双子罐
+      ['S05', 'S08'], // 五谷筒仓市集 -> 长厂房文创仓
+      ['S01', 'S12'], // 郑州打卡墙 -> 旧铁轨旅拍馆
+    ];
+    const odCurves: THREE.QuadraticBezierCurve3[] = [];
+    const odBeads: THREE.Mesh[] = [];
+    const odArcMat = new THREE.MeshBasicMaterial({
+      color: '#fbbf24',
+      transparent: true,
+      opacity: 0.72,
+    });
+    const odBeadMat = new THREE.MeshBasicMaterial({ color: '#fffbeb' });
+
+    for (const [fromId, toId] of odPairs) {
+      const a = STORE_MAP[fromId].position;
+      const b = STORE_MAP[toId].position;
+      const start = new THREE.Vector3(a[0], 5.5, a[2]);
+      const end = new THREE.Vector3(b[0], 5.5, b[2]);
+      const ctrl = start.clone().add(end).multiplyScalar(0.5);
+      ctrl.y = 22;
+      const curve = new THREE.QuadraticBezierCurve3(start, ctrl, end);
+      odCurves.push(curve);
+
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.16, 6, false), odArcMat);
+      odArcGroup.add(tube);
+
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 10), odBeadMat);
+      odArcGroup.add(bead);
+      odBeads.push(bead);
+    }
+    interventionsGroup.add(odArcGroup);
+
+    // 3) Pop-Up Micro-Stage at Twin Tanks Plaza & Intangible Heritage Market at North Yard
+    function createPopupStage(colorHex: string, labelText: string): THREE.Group {
+      const g = new THREE.Group();
+      const stageBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(3.8, 4.2, 0.7, 24),
+        new THREE.MeshStandardMaterial({
+          color: '#1e1b4b',
+          emissive: new THREE.Color(colorHex),
+          emissiveIntensity: 0.55,
+        })
+      );
+      stageBase.position.y = 0.35;
+      g.add(stageBase);
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(4.0, 0.14, 10, 32),
+        new THREE.MeshBasicMaterial({ color: colorHex })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.75;
+      g.add(ring);
+
+      const arch = new THREE.Mesh(
+        new THREE.TorusGeometry(3.5, 0.16, 8, 24, Math.PI),
+        new THREE.MeshBasicMaterial({ color: colorHex })
+      );
+      arch.position.y = 0.75;
+      g.add(arch);
+
+      const beam = new THREE.Mesh(
+        new THREE.ConeGeometry(4.0, 10.5, 20, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      beam.position.y = 5.9;
+      beam.rotation.x = Math.PI;
+      g.add(beam);
+
+      const bTex = createSignTexture(labelText, {
+        width: 384,
+        height: 96,
+        bg: '#0f172a',
+        border: colorHex,
+        color: '#ffffff',
+        glow: colorHex,
+        fontSize: 32,
+      });
+      const badge = new THREE.Mesh(
+        new THREE.PlaneGeometry(6.2, 1.55),
+        new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
+      );
+      badge.position.y = 5.1;
+      g.add(badge);
+      return g;
+    }
+
+    const tanksPopup = createPopupStage('#a855f7', '双子罐 · 民谣快闪舞台');
+    tanksPopup.position.set(-6, 0, 15);
+    interventionsGroup.add(tanksPopup);
+
+    const northPopup = createPopupStage('#10b981', '西巷 · 非遗文创微市集');
+    northPopup.position.set(-18, 0, -20);
+    interventionsGroup.add(northPopup);
+
+    // ==================== 3D NAVIGATION ROUTE OVERLAY ====================
+    const routeGroup = new THREE.Group();
+    scene.add(routeGroup);
+    let routeCurve: THREE.CatmullRomCurve3 | null = null;
+    let routeBeacon: THREE.Mesh | null = null;
+    let lastRouteKey = '';
+
+    function syncRouteGeometry(route: RouteResult | null) {
+      const key = route ? `${route.fromId}->${route.toId}` : '';
+      if (key === lastRouteKey) return;
+      lastRouteKey = key;
+
+      while (routeGroup.children.length > 0) routeGroup.remove(routeGroup.children[0]);
+      routeCurve = null;
+      routeBeacon = null;
+
+      if (!route || route.points.length < 2) return;
+      const vecs = route.points.map((p) => new THREE.Vector3(p[0], 0.85, p[2]));
+      routeCurve = new THREE.CatmullRomCurve3(vecs);
+      routeGroup.add(
+        new THREE.Mesh(
+          new THREE.TubeGeometry(routeCurve, 56, 0.34, 10, false),
+          new THREE.MeshBasicMaterial({ color: '#34d399' })
+        )
+      );
+      routeGroup.add(
+        new THREE.Mesh(
+          new THREE.TubeGeometry(routeCurve, 56, 0.68, 10, false),
+          new THREE.MeshBasicMaterial({
+            color: '#10b981',
+            transparent: true,
+            opacity: 0.25,
+            depthWrite: false,
+          })
+        )
+      );
+      routeBeacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.82, 14, 14),
+        new THREE.MeshBasicMaterial({ color: '#ecfdf5' })
+      );
+      routeGroup.add(routeBeacon);
+    }
+
+    // ==================== ANIMATED 3D CROWD PARTICLES (260 PEDESTRIANS) ====================
+    const CROWD_COUNT = 260;
+    const crowdGeo = new THREE.CapsuleGeometry(0.24, 0.72, 4, 8);
+    const crowdMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, CROWD_COUNT);
+    scene.add(crowdMesh);
+
+    const hotEdgeIndices: number[] = [];
+    const coldEdgeIndices: number[] = [];
+    STREET_EDGES.forEach((e, idx) => {
+      if (e.isColdCorridor) coldEdgeIndices.push(idx);
+      else hotEdgeIndices.push(idx);
+    });
+
+    const agents: CrowdAgent[] = Array.from({ length: CROWD_COUNT }, (_, i) => {
+      const isColdStream = i >= 165;
+      const pool = isColdStream ? coldEdgeIndices : hotEdgeIndices;
+      return {
+        edgeIdx: pool[i % pool.length],
+        t: (i * 0.137) % 1,
+        speed: 0.10 + ((i * 19) % 10) * 0.013,
+        dir: i % 2 === 0 ? 1 : -1,
+        offsetX: (((i * 29) % 11) - 5) * 0.38,
+        offsetZ: (((i * 41) % 11) - 5) * 0.38,
+        isColdStream,
+      };
+    });
+
+    const dummy = new THREE.Object3D();
+    const colorHot = new THREE.Color('#fb923c');
+    const colorWarm = new THREE.Color('#fde047');
+    const colorColdFlow = new THREE.Color('#38bdf8');
+    const colorDiverted = new THREE.Color('#34d399');
+
+    // ==================== RAYCASTING CLICK SELECTION ====================
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(world.clickableMeshes, false);
+      if (hits.length > 0) {
+        const sid = hits[0].object.userData?.storeId as string | undefined;
+        if (sid) onSelectStore(sid);
+      }
+    };
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || 1280;
+      const h = container.clientHeight || 760;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    // ==================== MAIN ANIMATION LOOP ====================
+    let rafId = 0;
+    const clock = new THREE.Clock();
+    let labelTick = 0;
+    let lastHeatSig = '';
+    let droneAngle = 0.25;
+
+    const animate = () => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      const snap = snapshotRef.current;
+      const curHour = displayHourRef.current;
+      const mode = viewModeRef.current;
+      const activeParams: SimParams =
+        mode === 'baseline'
+          ? { neonWayfinding: 0, crossCoupon: 0, popupAnchor: 'none', nightExtension: false }
+          : snap.params;
+      const curLayers = layersRef.current;
+
+      // 1) Camera Drone Orbit Cruise OR Preset Fly-To Tween
+      if (droneCruiseRef.current) {
+        droneAngle += dt * 0.16;
+        const radius = 84;
+        camera.position.set(
+          Math.sin(droneAngle) * radius,
+          44 + Math.sin(droneAngle * 2) * 8,
+          Math.cos(droneAngle) * radius
+        );
+        controls.target.lerp(new THREE.Vector3(2, 6, 0), 0.05);
+      } else if (cameraGoalRef.current.active) {
+        camera.position.lerp(cameraGoalRef.current.pos, 0.16);
+        controls.target.lerp(cameraGoalRef.current.target, 0.16);
+        if (
+          camera.position.distanceTo(cameraGoalRef.current.pos) < 0.25 &&
+          controls.target.distanceTo(cameraGoalRef.current.target) < 0.25
+        ) {
+          camera.position.copy(cameraGoalRef.current.pos);
+          controls.target.copy(cameraGoalRef.current.target);
+          cameraGoalRef.current.active = false;
+        }
+      }
+      controls.update();
+
+      // 2) Continuous Physical Sky, Sun, IBL & Bloom Lighting Interpolation
+      const lit = sampleLighting(curHour);
+      skyUniforms.uTopColor.value.lerp(lit.skyTop, 0.08);
+      skyUniforms.uHorizonColor.value.lerp(lit.skyHorizon, 0.08);
+      skyUniforms.uSunColor.value.lerp(lit.sunGlow, 0.08);
+      skyUniforms.uSunDir.value.lerp(lit.sunPos.clone().normalize(), 0.08);
+
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.lerp(lit.fog, 0.08);
+        scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, lit.fogDensity, 0.08);
+      }
+
+      sunLight.position.lerp(lit.sunPos, 0.08);
+      sunLight.color.lerp(lit.sunColor, 0.08);
+      sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, lit.sunInt, 0.08);
+
+      hemiLight.color.lerp(lit.hemiSky, 0.08);
+      hemiLight.groundColor.lerp(lit.hemiGround, 0.08);
+      hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, lit.hemiInt, 0.08);
+
+      scene.environmentIntensity = THREE.MathUtils.lerp(
+        scene.environmentIntensity,
+        0.58 - lit.nightFactor * 0.22,
+        0.08
+      );
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(
+        renderer.toneMappingExposure,
+        lit.exposure,
+        0.08
+      );
+      bloomPass.strength = THREE.MathUtils.lerp(bloomPass.strength, lit.bloomStrength, 0.08);
+
+      // Night fixtures, red lanterns, chimney warm uplight wash & neon intensity
+      const nf = lit.nightFactor;
+      world.nightGlowGroup.visible = nf > 0.2;
+      world.redLanternMat.emissiveIntensity = 0.25 + nf * 1.5;
+      world.chimneyBeaconMat.color.setHex(Math.sin(elapsed * 4.5) > 0 ? 0xff3b30 : 0x7f1d1d);
+      world.chimneyUplights.forEach((l) => {
+        l.intensity = nf * 42;
+      });
+      world.chimneyWashMats.forEach((m) => {
+        m.opacity = nf * 0.26;
+      });
+      world.streetLampLights.forEach((l) => {
+        l.intensity = nf * 24;
+      });
+      world.neonSignMats.forEach((m) => {
+        m.emissiveIntensity = 0.2 + nf * 1.15;
+      });
+
+      // 3) What-If 3D Intervention Props
+      const showInt = curLayers.interventions && mode === 'simulated';
+      interventionsGroup.visible = showInt;
+
+      const neonPower = showInt ? activeParams.neonWayfinding / 100 : 0;
+      neonCorridorGroup.visible = neonPower > 0.02;
+      neonStripMat.opacity = 0.28 + neonPower * 0.65 + Math.sin(elapsed * 3) * 0.08;
+      coldAlleyLight.intensity = neonPower * (12 + nf * 28);
+
+      const couponPower = showInt ? activeParams.crossCoupon / 100 : 0;
+      odArcGroup.visible = couponPower > 0.02;
+      odArcMat.opacity = 0.22 + couponPower * 0.62;
+      if (odArcGroup.visible) {
+        odCurves.forEach((curve, idx) => {
+          const u = (elapsed * 0.36 + idx * 0.2) % 1;
+          odBeads[idx].position.copy(curve.getPointAt(u));
+          odBeads[idx].scale.setScalar(0.65 + couponPower * 0.55);
+        });
+      }
+
+      const showTanksPopup =
+        showInt && (activeParams.popupAnchor === 'tanks' || activeParams.popupAnchor === 'both');
+      const showNorthPopup =
+        showInt && (activeParams.popupAnchor === 'north' || activeParams.popupAnchor === 'both');
+      tanksPopup.visible = showTanksPopup;
+      northPopup.visible = showNorthPopup;
+      if (showTanksPopup) tanksPopup.rotation.y = Math.sin(elapsed * 0.7) * 0.25;
+      if (showNorthPopup) northPopup.rotation.y = Math.sin(elapsed * 0.7 + 1) * 0.25;
+
+      // 4) Per-Store Window Glow, Congestion Rings & Queue Bars
+      for (const sc of snap.stores) {
+        const m = mode === 'baseline' ? sc.currentBaseline : sc.currentSimulated;
+        const winMat = world.storeWindowMats[sc.store.id];
+        if (winMat) {
+          if (!m.isOpen) {
+            winMat.emissiveIntensity = 0.02;
+          } else if (sc.store.zone === 'cold') {
+            winMat.emissiveIntensity = (mode === 'simulated' ? 0.35 + nf * 1.1 : 0.15 + nf * 0.45);
+          } else {
+            winMat.emissiveIntensity = 0.22 + nf * 1.15;
+          }
+        }
+
+        const selRing = world.storeHighlightRings[sc.store.id];
+        if (selRing) {
+          const isSel = selectedIdRef.current === sc.store.id;
+          (selRing.material as THREE.MeshBasicMaterial).opacity = isSel
+            ? 0.78 + Math.sin(elapsed * 5) * 0.2
+            : 0;
+        }
+
+        const congRing = world.storeCongestionRings[sc.store.id];
+        const qBar = world.storeQueueBars[sc.store.id];
+        if (congRing && qBar) {
+          if (m.queueCount >= 8) {
+            const cMat = congRing.material as THREE.MeshBasicMaterial;
+            cMat.color.setHex(m.status === 'overloaded' ? 0xef4444 : 0xf59e0b);
+            const pulse = (elapsed * 1.4) % 1;
+            congRing.scale.setScalar(0.85 + pulse * 0.9);
+            cMat.opacity = (1 - pulse) * 0.85;
+
+            const barH = Math.max(1.2, Math.min(9.5, m.queueCount * 0.14));
+            qBar.visible = true;
+            qBar.scale.set(1, barH, 1);
+            qBar.position.y = barH / 2 + 0.3;
+            (qBar.material as THREE.MeshBasicMaterial).color.setHex(
+              m.status === 'overloaded' ? 0xef4444 : 0xf59e0b
+            );
+          } else {
+            (congRing.material as THREE.MeshBasicMaterial).opacity = 0;
+            qBar.visible = false;
+          }
+        }
+      }
+
+      // 5) Heatmap (tastefully restrained in daytime, vibrant glow at dusk/night)
+      heatPlane.visible = curLayers.heatmap;
+      (heatPlane.material as THREE.MeshBasicMaterial).opacity = 0.30 + nf * 0.32;
+      const heatSig = `${snap.hour}-${mode}-${activeParams.neonWayfinding}-${activeParams.crossCoupon}-${activeParams.popupAnchor}-${activeParams.nightExtension}`;
+      if (heatSig !== lastHeatSig) {
+        lastHeatSig = heatSig;
+        redrawHeatmap(snap, mode);
+      }
+
+      // 6) 3D Navigation Route
+      syncRouteGeometry(activeRouteRef.current);
+      if (routeCurve && routeBeacon) {
+        routeBeacon.position.copy(routeCurve.getPointAt((elapsed * 0.34) % 1));
+      }
+
+      // 7) Crowd Particles
+      crowdMesh.visible = curLayers.crowd;
+      if (curLayers.crowd) {
+        const coldActivation =
+          mode === 'baseline'
+            ? 0.22
+            : Math.min(
+                0.96,
+                0.24 +
+                  (activeParams.neonWayfinding / 100) * 0.32 +
+                  (activeParams.crossCoupon / 100) * 0.25 +
+                  (activeParams.popupAnchor === 'both'
+                    ? 0.22
+                    : activeParams.popupAnchor !== 'none'
+                    ? 0.12
+                    : 0)
+              );
+        const activeColdAgents = Math.round(95 * coldActivation);
+        const hourVolumeScale =
+          snap.hour <= 12 ? 0.45 : snap.hour <= 16 ? 0.72 : snap.hour <= 21 ? 1.0 : 0.65;
+        const activeTotal = Math.round(CROWD_COUNT * hourVolumeScale);
+
+        for (let i = 0; i < CROWD_COUNT; i++) {
+          const ag = agents[i];
+          if (i >= activeTotal) {
+            dummy.scale.set(0, 0, 0);
+            dummy.updateMatrix();
+            crowdMesh.setMatrixAt(i, dummy.matrix);
+            continue;
+          }
+
+          let edgeIndex = ag.edgeIdx;
+          let particleColor = colorHot;
+          if (ag.isColdStream) {
+            const coldIdx = i - 165;
+            if (coldIdx < activeColdAgents) {
+              edgeIndex = coldEdgeIndices[coldIdx % coldEdgeIndices.length];
+              particleColor = mode === 'simulated' ? colorDiverted : colorColdFlow;
+            } else {
+              edgeIndex = hotEdgeIndices[coldIdx % hotEdgeIndices.length];
+              particleColor = colorWarm;
+            }
+          } else {
+            edgeIndex = hotEdgeIndices[i % hotEdgeIndices.length];
+            particleColor = snap.hour >= 18 ? colorHot : colorWarm;
+          }
+
+          ag.t += dt * ag.speed * ag.dir;
+          if (ag.t > 1) {
+            ag.t = 1;
+            ag.dir = -1;
+          } else if (ag.t < 0) {
+            ag.t = 0;
+            ag.dir = 1;
+          }
+
+          const edge = STREET_EDGES[edgeIndex];
+          const a = wpMap[edge.from].pos;
+          const b = wpMap[edge.to].pos;
+          const px = THREE.MathUtils.lerp(a[0], b[0], ag.t) + ag.offsetX;
+          const pz = THREE.MathUtils.lerp(a[2], b[2], ag.t) + ag.offsetZ;
+
+          dummy.position.set(px, 0.72 + Math.abs(Math.sin(elapsed * 7 + i)) * 0.12, pz);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          crowdMesh.setMatrixAt(i, dummy.matrix);
+          crowdMesh.setColorAt(i, particleColor);
+        }
+        crowdMesh.instanceMatrix.needsUpdate = true;
+        if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
+      }
+
+      // Render through Cinematic Composer (Bloom + ACES Output)
+      composer.render();
+
+      // 8) Project Sleek Restrained Store Labels (~15fps)
+      labelTick++;
+      if (labelTick % 4 === 0) {
+        const w = renderer.domElement.clientWidth;
+        const h = renderer.domElement.clientHeight;
+        const nextLabels: ProjectedLabel[] = [];
+        for (const sc of snap.stores) {
+          const anchor = world.storeLabelAnchors[sc.store.id].clone();
+          anchor.project(camera);
+          const visible = anchor.z > -1 && anchor.z < 1 && curLayers.labels;
+          const m = mode === 'baseline' ? sc.currentBaseline : sc.currentSimulated;
+          nextLabels.push({
+            id: sc.store.id,
+            code: sc.store.code,
+            shortName: sc.store.shortName,
+            x: (anchor.x * 0.5 + 0.5) * w,
+            y: (-anchor.y * 0.5 + 0.5) * h,
+            visible,
+            status: m.status,
+            zone: sc.store.zone,
+            waitMins: m.waitMins,
+            entryRatePct: Number((m.entryRate * 100).toFixed(1)),
+            isOpen: m.isOpen,
+          });
+        }
+        setLabels(nextLabels);
+      }
+    };
+
+    animate();
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      controls.removeEventListener('start', cancelAutoMotion);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      controls.dispose();
+      envRT.dispose();
+      pmrem.dispose();
+      composer.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [onSelectStore]);
+
+  return (
+    <div ref={containerRef} className="relative h-full w-full overflow-hidden">
+      {/* Sleek Restrained Store Badges (keep 3D architecture center-stage!) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {labels.map((lb) => {
+          if (!lb.visible) return null;
+          const isSelected = selectedStoreId === lb.id;
+          const dotColor =
+            lb.status === 'overloaded'
+              ? 'bg-red-500 shadow-red-500/80'
+              : lb.status === 'busy'
+              ? 'bg-amber-400 shadow-amber-400/80'
+              : lb.status === 'cold'
+              ? 'bg-sky-400 shadow-sky-400/80'
+              : 'bg-emerald-400 shadow-emerald-400/80';
+
+          return (
+            <button
+              key={lb.id}
+              type="button"
+              onClick={() => onSelectStore(lb.id)}
+              style={{
+                transform: `translate(${lb.x}px, ${lb.y}px) translate(-50%, -100%)`,
+              }}
+              className={`group pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium shadow-md backdrop-blur-md transition-all hover:z-30 hover:scale-105 hover:border-white/70 ${
+                isSelected
+                  ? 'z-30 scale-105 border-cyan-300 bg-slate-950/92 text-white ring-2 ring-cyan-400/50'
+                  : 'z-10 border-white/20 bg-slate-950/72 text-slate-100'
+              }`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full shadow-sm ${dotColor}`} />
+              <span className="whitespace-nowrap">{lb.shortName}</span>
+              {!lb.isOpen ? (
+                <span className="text-[9px] text-slate-400">闭</span>
+              ) : lb.waitMins >= 18 ? (
+                <span className="rounded bg-red-500/35 px-1 text-[9px] text-red-200">
+                  等{lb.waitMins}m
+                </span>
+              ) : (
+                <span className="hidden font-mono text-[9px] text-emerald-300 group-hover:inline">
+                  {lb.entryRatePct}%
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
