@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { STORE_MAP, type StoreZone } from './data/oilFactoryData';
+import { POINT_OPERATIONS } from './data/pointOperations';
 import {
   BASELINE_PARAMS,
   RECOMMENDED_PARAMS,
@@ -51,17 +52,26 @@ import {
   type SceneLayers,
 } from './components/OilFactoryScene';
 import { ComparisonCharts } from './components/ComparisonCharts';
+import { PointDiagnosisPanel } from './components/PointDiagnosisPanel';
 import { ShopInteriorModal } from './components/ShopInteriorModal';
+import { getVoucherPayable, issueQueueVoucher, type QueueSource, type QueueVoucher } from './engine/queueVoucher';
 
 interface SimulatedTicket {
-  ticketNo: string;
+  voucher: QueueVoucher;
+  sourceStoreId: QueueSource;
   sourceStoreName: string;
   waitMins: number;
+  peakExample: boolean;
   partnerStoreId: string;
   partnerStoreName: string;
-  voucherText: string;
   distanceMeters: number;
   walkMinutes: number;
+}
+
+interface QueueSession {
+  ticket: SimulatedTicket | null;
+  sequence: number;
+  redeemedCount: number;
 }
 
 export function App() {
@@ -113,8 +123,8 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [zoneFilter, setZoneFilter] = useState<'all' | StoreZone>('all');
   const [activeRoute, setActiveRoute] = useState<RouteResult | null>(null);
-  const [simulatedTicket, setSimulatedTicket] = useState<SimulatedTicket | null>(null);
-  const [ticketSeq, setTicketSeq] = useState(48);
+  const [queueSession, setQueueSession] = useState<QueueSession>({ ticket: null, sequence: 48, redeemedCount: 0 });
+  const { ticket: simulatedTicket, redeemedCount: liveRedemptionCount } = queueSession;
 
   // Left & Right Panel Tabs
   const [leftTab, setLeftTab] = useState<'stores' | 'whatif'>('whatif');
@@ -157,7 +167,7 @@ export function App() {
     storeId: string;
     seq: number;
   } | null>(null);
-  const [liveRedemptionCount, setLiveRedemptionCount] = useState(0);
+  const storeTicket = simulatedTicket?.partnerStoreId === interiorStoreId ? simulatedTicket : null;
 
   const toggleRoamMode = useCallback((nextRoam?: boolean) => {
     setRoamMode((prev) => {
@@ -206,6 +216,7 @@ export function App() {
 
   // Run live deterministic simulation snapshot
   const snapshot = useMemo(() => runSimulation(hour, params), [hour, params]);
+  const nearbyPoint = roamMode && !interiorStoreId ? snapshot.stores.find(({ store }) => store.id === nearStoreId) : undefined;
 
   // Compute AI optimization recommendation for selected goal & hour
   const aiRec = useMemo(() => generateAIRecommendation(hour, aiGoal), [hour, aiGoal]);
@@ -265,19 +276,18 @@ export function App() {
   };
 
   // Simulated Queue Take-Number -> Cold-Zone Voucher Diversion Closed Loop (No real payment!)
-  const triggerSimulatedQueueDiversion = (hotStoreId: 'S03' | 'S04') => {
+  const triggerSimulatedQueueDiversion = (hotStoreId: QueueSource) => {
     const comp = snapshot.stores.find((s) => s.store.id === hotStoreId);
     if (!comp || !comp.store.diversionPartnerId) return;
     const partner = STORE_MAP[comp.store.diversionPartnerId];
     const route = findParkRoute(hotStoreId, partner.id);
     if (!route) return;
 
-    const currentWait = Math.max(
-      18,
-      viewMode === 'baseline' ? comp.currentBaseline.waitMins : comp.currentSimulated.waitMins
-    );
-    const nextNum = ticketSeq + 1;
-    setTicketSeq(nextNum);
+    const currentWait = viewMode === 'baseline' ? comp.currentBaseline.waitMins : comp.currentSimulated.waitMins;
+    const peakExample = currentWait < 20;
+    const walkWait = peakExample
+      ? runSimulation(20, BASELINE_PARAMS).stores.find(({ store }) => store.id === hotStoreId)?.currentBaseline.waitMins ?? currentWait
+      : currentWait;
 
     // Ensure simulated mode & coupon visibility so user sees the 3D diversion immediately
     setViewMode('simulated');
@@ -286,18 +296,34 @@ export function App() {
     }
     setActiveRoute(route);
     setSelectedStoreId(partner.id);
-    setSimulatedTicket({
-      ticketNo: `${hotStoreId === 'S03' ? 'YK' : 'JN'}-${String(nextNum).padStart(3, '0')}`,
-      sourceStoreName: comp.store.shortName,
-      waitMins: currentWait,
-      partnerStoreId: partner.id,
-      partnerStoreName: partner.shortName,
-      voucherText:
-        partner.id === 'S09'
-          ? '等位专享 · 非遗微手作85折体验券 + 返场优先叫号（模拟核销）'
-          : '等位专享 · 北院旧物仓文创满减券 + 返场优先入座（模拟核销）',
-      distanceMeters: route.distanceMeters,
-      walkMinutes: route.walkMinutes,
+    setQueueSession((previous) => ({
+      ...previous,
+      sequence: previous.sequence + 1,
+      ticket: {
+        voucher: issueQueueVoucher(hotStoreId, previous.sequence + 1),
+        sourceStoreId: hotStoreId,
+        sourceStoreName: comp.store.shortName,
+        waitMins: walkWait,
+        peakExample,
+        partnerStoreId: partner.id,
+        partnerStoreName: partner.shortName,
+        distanceMeters: route.distanceMeters,
+        walkMinutes: route.walkMinutes,
+      },
+    }));
+  };
+
+  const redeemSimulatedVoucher = (storeId: string, code: string, itemPrice: number) => {
+    setQueueSession((previous) => {
+      const ticket = previous.ticket;
+      if (!ticket || ticket.partnerStoreId !== storeId || ticket.voucher.code !== code || getVoucherPayable(ticket.voucher, itemPrice) === null) {
+        return previous;
+      }
+      return {
+        ...previous,
+        redeemedCount: previous.redeemedCount + 1,
+        ticket: { ...ticket, voucher: { ...ticket.voucher, redeemed: true } },
+      };
     });
   };
 
@@ -718,7 +744,7 @@ export function App() {
                 className="w-full cursor-pointer"
               />
               <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-                主街烧烤/精酿排队超20分钟触发冷区手作/旧物仓优惠核销与返场优先叫号，场景显示金色 OD 导流弧线。
+                用主街长等位样例演示手作或旧物仓联动。券仅在对应点位核销一次，场景显示金色导流弧线。
               </p>
             </div>
 
@@ -818,8 +844,8 @@ export function App() {
               {simulatedTicket && (
                 <div className="mt-2.5 rounded-lg border border-emerald-500/40 bg-slate-950/90 p-2 text-[10px]">
                   <div className="flex items-center justify-between text-emerald-300">
-                    <span className="font-mono font-bold">模拟排号 {simulatedTicket.ticketNo}</span>
-                    <span>预计等位 {simulatedTicket.waitMins} 分钟</span>
+                    <span className="font-mono font-bold">模拟排号 {simulatedTicket.voucher.code}</span>
+                    <span>{simulatedTicket.peakExample ? '20:00 基准样例 · ' : ''}预计等位 {simulatedTicket.waitMins} 分钟</span>
                   </div>
                   <div className="mt-1 text-slate-200">
                     {simulatedTicket.sourceStoreName} →{' '}
@@ -829,14 +855,11 @@ export function App() {
                     （步行 {simulatedTicket.distanceMeters}m / 约 {simulatedTicket.walkMinutes} 分钟）
                   </div>
                   <div className="mt-1 rounded bg-emerald-500/15 px-1.5 py-1 text-emerald-200">
-                    {simulatedTicket.voucherText}
+                    {simulatedTicket.voucher.rule.label} · {simulatedTicket.voucher.redeemed ? '已核销' : '待核销'}
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const srcId = simulatedTicket.ticketNo.startsWith('YK') ? 'S03' : 'S04';
-                      startMascotWalkAlongRoute(srcId, simulatedTicket.partnerStoreId);
-                    }}
+                    onClick={() => startMascotWalkAlongRoute(simulatedTicket.sourceStoreId, simulatedTicket.partnerStoreId)}
                     className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md bg-gradient-to-r from-amber-400 to-emerald-400 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:brightness-110"
                   >
                     <Footprints className="h-3.5 w-3.5" />
@@ -1359,7 +1382,7 @@ export function App() {
           </div>
 
           <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
-            {selectedStoreComp.store.painPointSummary}
+            痛点假设 · {POINT_OPERATIONS[selectedStoreComp.store.id]?.pain}
           </p>
 
           <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg bg-slate-900/90 p-2 text-center text-[10px]">
@@ -1480,37 +1503,28 @@ export function App() {
           )}
           {liveRedemptionCount > 0 && (
             <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-              实景探店核销 +{liveRedemptionCount}
+              已模拟核销 {liveRedemptionCount} 次
             </span>
           )}
         </div>
       )}
 
-      {roamMode && nearStoreId && STORE_MAP[nearStoreId] && !interiorStoreId && (
-        <div className="pointer-events-auto absolute bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-amber-400/70 bg-slate-950/92 px-4 py-2.5 shadow-2xl ring-2 ring-amber-400/30 backdrop-blur-md">
-          <div>
-            <div className="text-[10px] font-semibold text-amber-300">
-              已走到店铺门口 · {STORE_MAP[nearStoreId].category}
-            </div>
-            <div className="text-sm font-extrabold text-white">{STORE_MAP[nearStoreId].name}</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setInteriorStoreId(nearStoreId)}
-            className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-lg transition hover:scale-105"
-          >
-            <DoorOpen className="h-4 w-4" />
-            推门进店体验 [E]
-          </button>
-        </div>
+      {nearbyPoint && (
+        <PointDiagnosisPanel
+          key={nearbyPoint.store.id}
+          comparison={nearbyPoint}
+          viewMode={viewMode}
+          llmConfig={llmConfig}
+          onEnter={() => setInteriorStoreId(nearbyPoint.store.id)}
+        />
       )}
 
       {/* ==================== 3D INTERACTIVE SHOP INTERIOR MODAL ==================== */}
       {interiorStoreId && STORE_MAP[interiorStoreId] && (
         <ShopInteriorModal
+          key={interiorStoreId}
           store={STORE_MAP[interiorStoreId]}
-          hasActiveVoucher={Boolean(simulatedTicket)}
-          voucherCode={simulatedTicket?.ticketNo}
+          voucher={storeTicket?.voucher}
           onCloseToStreet={() => {
             const exitedId = interiorStoreId;
             setInteriorStoreId(null);
@@ -1529,11 +1543,10 @@ export function App() {
               startMascotWalkAlongRoute(hotId, partnerId);
             }
           }}
-          onSimulatedPurchaseOrRedeem={(_sid, _amt, usedVoucher) => {
-            if (usedVoucher || STORE_MAP[interiorStoreId].zone === 'cold') {
-              setLiveRedemptionCount((c) => c + 1);
-            }
-          }}
+          onRedeem={redeemSimulatedVoucher}
+          onReturnToSource={storeTicket?.voucher.redeemed
+            ? () => startMascotWalkAlongRoute(storeTicket.partnerStoreId, storeTicket.sourceStoreId)
+            : undefined}
         />
       )}
 
@@ -1642,7 +1655,7 @@ export function App() {
               <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 p-3">
                 <div className="font-bold text-emerald-300">二、核心经营指标与推演公式</div>
                 <p className="mt-1">
-                  <strong>主指标（冷区有效进店转化率）</strong> = ∑冷区6店有效进店人次 / ∑冷区6店过店客流。改造杠杆分别作用于过店分流增益、进店转化增益、等位流失缓解系数与夜间延时营业窗口，所有计算均为透明、确定性可复现公式。
+                  <strong>主指标（冷区有效进店转化率）</strong> = ∑冷区6店有效进店人次 / ∑冷区6店过店客流。指标来自分时仿真，手动模拟核销单独计数。改造杠杆分别作用于过店分流、进店转化、等位流失与营业窗口。
                 </p>
               </div>
 

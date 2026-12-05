@@ -22,7 +22,7 @@ export interface StoreNode {
   zone: StoreZone;
   category: StoreCategory;
   style: BuildingStyle;
-  /** World coords in meters aligned to 1:1 satellite footprint: x East(+), z South(+) */
+  /** Modeled world coordinates: x East(+), z South(+) */
   position: [number, number, number];
   /** Footprint width, height, depth */
   size: [number, number, number];
@@ -51,7 +51,6 @@ export interface StoreNode {
   diversionPartnerId?: string;
   accentColor: string;
   description: string;
-  painPointSummary: string;
   tag: string;
 }
 
@@ -145,7 +144,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: false,
     accentColor: '#ef4444',
     description: '两层爬山虎斑驳红砖墙竖写巨幅“郑州”与耐候钢打卡装置，入园游客首站必拍地标。',
-    painPointSummary: '高峰期拍照聚集滞留严重，游客打卡后直接沿东侧法桐大道北行，缺少向西侧长厂房冷巷分流的线索。',
     tag: '入园首站 · 拥堵热点',
   },
   {
@@ -173,7 +171,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: false,
     accentColor: '#f59e0b',
     description: '苏式多层红砖与外挂黑钢楼梯老厂房，展示“中州”肥皂、“福乐尔”香皂老生产线与文创礼盒。',
-    painPointSummary: '白天文化客流稳定，但19:00后周边夜市起势时互动引流偏弱，可作为集章打卡中转站。',
     tag: '工业记忆 · 温区枢纽',
   },
   {
@@ -203,7 +200,6 @@ export const STORES: StoreNode[] = [
     diversionPartnerId: 'S09',
     accentColor: '#f97316',
     description: '紧邻47米“郑州记忆”红砖大烟囱与北区蓝顶老车间的朱雀红篷露天烧烤美食市集，烟火气最旺。',
-    painPointSummary: '18:30-21:30 排队集中（均值38–48分钟），约35%等位顾客因无处消磨而直接放弃流失。',
     tag: '夜间过载 · 排队痛点',
   },
   {
@@ -233,7 +229,6 @@ export const STORES: StoreNode[] = [
     diversionPartnerId: 'S11',
     accentColor: '#fb7185',
     description: '标志性白色双子圆柱工业钟楼（带黑白老挂钟、舷窗与橙色圆灯箱）改造的民谣与精酿酒馆。',
-    painPointSummary: '晚高峰等位溢出明显，门前横巷拥堵；将等位顾客导向紧邻的西巷旧物仓与非遗工坊可实现双赢。',
     tag: '高峰排队 · 溢出源头',
   },
   {
@@ -261,7 +256,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: false,
     accentColor: '#f43f5e',
     description: '五座“稷·黍·稻·麦·菽”红灯笼高筒混凝土粮仓 + 双层蓝圈水泥涵管卡座与木栈台音乐市集。',
-    painPointSummary: '游客在五谷筒仓与水泥涵管拍照听歌后直接折返南门，未能深入西侧储皂罐腹地与长厂房冷巷。',
     tag: '顶流地标 · 动线折返点',
   },
   {
@@ -289,7 +283,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#eab308',
     description: '1952年苏式无梁无柱18米跨度筒拱仓库（亮银蓝波纹弧顶+红砖拱门），举办“见郑”艺术特展。',
-    painPointSummary: '白天看展客流尚可，夜间闭馆偏早且东西横向贯通指引不足，未能与西侧储皂罐形成夜间文化环线。',
     tag: '苏式筒拱 · 昼热夜冷',
   },
   {
@@ -317,7 +310,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#38bdf8',
     description: '藏身150米长厂房西侧法桐绿荫与彩旗下的独立手冲咖啡与木牌茶馆小店群，文艺氛围拉满。',
-    painPointSummary: '被超长红砖厂房阻隔在西院，主大道80%游客未曾拐入；晚间20:00即冷清打烊，转化偏低。',
     tag: '冷区痛点 · 厂房遮挡',
   },
   {
@@ -345,7 +337,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#0ea5e9',
     description: '卫星图上最具标志性的150米灰瓦+南端赤陶红瓦苏式长厂房，入驻本土原创文创与设计买手店。',
-    painPointSummary: '纵深极长但缺少横向穿行导视与夜间橱窗灯光吸引，中后段主理人铺位坪效承压明显。',
     tag: '冷区痛点 · 纵深盲区',
   },
   {
@@ -373,7 +364,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#22d3ee',
     description: '拱形工业窗红砖老厂房改造的非遗扎染、手工制皂与陶艺工坊，带爬山虎外墙与黑钢外梯。',
-    painPointSummary: '处于西北院落深处，过路客流极稀缺；极适合承接烟囱朱雀夜市等位顾客的30分钟轻量手作体验。',
     tag: '核心冷区 · 高潜转化',
   },
   {
@@ -401,7 +391,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#6366f1',
     description: '两座70年锈铁巨罐竖写“天荒地老 / 你烧我燎”，金冠网罩与玻璃展陈环绕，周边配套成排储皂罐阵。',
-    painPointSummary: '白天打卡拍照出片率极高，但缺乏夜间常态化微演艺与消费闭环，游客拍完即走、进店消费转化低。',
     tag: '工业巨兽 · 沉睡锚点',
   },
   {
@@ -429,7 +418,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#818cf8',
     description: '藏身烟囱广场西北侧四层工业塔旁的老郑州旧物博物馆、黑胶与独立家居美学空间。',
-    painPointSummary: '距离白塔精酿酒馆和烟囱夜市仅几十米，却因入口背对主街、晚间早闭，面临有调性但坪效吃紧痛点。',
     tag: '深院冷区 · 坪效承压',
   },
   {
@@ -457,7 +445,6 @@ export const STORES: StoreNode[] = [
     delaySensitive: true,
     accentColor: '#38bdf8',
     description: '紧邻京广铁路专用线弧形旧铁轨与赤陶红瓦厂房南端的工业风国风妆造、胶片旅拍馆。',
-    painPointSummary: '游客集中在南门打卡墙拍照，未能沿弧形铁轨巷西行至专业旅拍体验空间，晚间预约率偏低。',
     tag: '次冷区 · 高客单潜力',
   },
 ];

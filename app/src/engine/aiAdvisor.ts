@@ -135,7 +135,7 @@ export function generateAIRecommendation(
       : `【潮汐错配】晚间 18:00-22:00 客流峰值集中在烟囱夜市与主街精酿，主街高峰排队流失率达 ${baseline.baselineKPIs.mainQueueDropRate}%，需提前布设导流机制。`,
     `【高潜冷区识别】AI 扫描发现 ${coldestStores
       .map((s) => `${s.store.shortName}(${s.dailyBaselineEntryRate}%)`)
-      .join('、')} 空间距离热区仅 60–140 米，受老厂房院墙遮挡与20:00早打烊影响，转化潜力最突出。`,
+      .join('、')}。厂房遮挡和营业时间错配可作为现场核查假设。`,
   ];
 
   const popupLabel =
@@ -155,7 +155,7 @@ export function generateAIRecommendation(
     },
     {
       target: '烟囱朱雀夜市（S03）& 白塔民谣酒馆（S04）等位区',
-      action: `启用力度 ${bestParams.crossCoupon}% 的“等位取号→冷区核销”联动券：排队超20分钟自动推送110米内非遗手作/北区旧物仓85折核销与返场优先叫号。`,
+      action: `启用力度 ${bestParams.crossCoupon}% 的等位联动。朱雀夜市对应非遗手作 85 折券，白塔酒馆对应旧物仓满 60 减 10 元券，往返时间以路网推演为准。`,
       expectedImpact: `主街排队流失率由 ${baseline.baselineKPIs.mainQueueDropRate}% 降至 ${bestSnap.simulatedKPIs.mainQueueDropRate}%。`,
     },
     {
@@ -195,7 +195,8 @@ export function generateAIRecommendation(
 export async function queryAIAdvisor(
   question: string,
   snapshot: SimulationSnapshot,
-  llmConfig?: ExternalLLMConfig
+  llmConfig?: ExternalLLMConfig,
+  signal?: AbortSignal
 ): Promise<{ source: 'llm' | 'local'; answer: string }> {
   const summaryContext = `
 当前仿真园区：郑州记忆·1952油化厂创意园（模拟数据，非真实商业系统）
@@ -211,6 +212,7 @@ export async function queryAIAdvisor(
     try {
       const resp = await fetch(llmConfig.endpoint.trim(), {
         method: 'POST',
+        signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${llmConfig.apiKey.trim()}`,
@@ -260,11 +262,11 @@ export async function queryAIAdvisor(
 
   let answer = '';
   if (q.includes('排队') || q.includes('拥堵') || q.includes('疏堵')) {
-    answer = `当前 ${snapshot.hour}:00 拥堵焦点为【${hotPeak.store.shortName}】（现状等位约 ${hotPeak.currentBaseline.waitMins} 分钟，推演后 ${hotPeak.currentSimulated.waitMins} 分钟）。建议将异业联名券调至 75% 以上，把等位超 20 分钟客群通过“取号领券+返场优先叫号”引导至 95m 外的【非遗手作工坊】与【北院旧物仓】，可将主街高峰排队流失率压降至 ${snapshot.simulatedKPIs.mainQueueDropRate}%。`;
+    answer = `当前 ${snapshot.hour}:00，模型中【${hotPeak.store.shortName}】的基准等位为 ${hotPeak.currentBaseline.waitMins} 分钟，当前推演为 ${hotPeak.currentSimulated.waitMins} 分钟。建议为等待窗口足够的顾客试行取号、领券和返场导航，按对应门店的路网往返时间估算可用窗口。当前方案的主街高峰排队流失率为 ${snapshot.simulatedKPIs.mainQueueDropRate}%（模拟）。`;
   } else if (q.includes('成本') || q.includes('预算') || q.includes('ROI') || q.includes('回本')) {
     answer = `按当前推演参数，园区月度软硬件运营增量成本约 ¥${snapshot.simulatedKPIs.monthlyCost.toLocaleString()}（导视灯光+联合补贴+微演艺），预计带动全园月度模拟增收 ¥${snapshot.simulatedKPIs.monthlyGain.toLocaleString()}，估算回本周期约 ${snapshot.simulatedKPIs.paybackDays || '--'} 天。若预算紧张，可先启用“霓虹导视 65% + 等位联动券 70% + 单点快闪”，低投入即可撬动冷区进店率翻倍。`;
   } else if (q.includes('时间') || q.includes('夜') || q.includes('打烊') || q.includes('延时')) {
-    answer = `油化厂存在显著昼夜潮汐：18:30–22:00 贡献全天 52% 以上客流，但背街文创店原定 20:00 打烊导致“客来门闭”。开启冷区 19:00–22:30 协同延时营业与轻外摆后，冷区综合进店率由 ${snapshot.baselineKPIs.coldEntryRate}% 提升至 ${snapshot.simulatedKPIs.coldEntryRate}%，其中【${coldTop.store.shortName}】单日模拟增收最显著（+¥${(coldTop.dailySimulatedRevenue - coldTop.dailyBaselineRevenue).toLocaleString()}）。`;
+    answer = `模型将部分延时敏感点位的基准营业结束时段设为 20:00 或 21:00，可试算延时后的变化。当前参数下冷区综合进店率为 ${snapshot.baselineKPIs.coldEntryRate}% → ${snapshot.simulatedKPIs.coldEntryRate}%，【${coldTop.store.shortName}】的单日模拟营收变化为 ¥${(coldTop.dailySimulatedRevenue - coldTop.dailyBaselineRevenue).toLocaleString()}。用现场分时计数和排班成本核查这个假设。`;
   } else {
     answer = `基于当前 ${snapshot.hour}:00 模拟孪生数据：背街冷区有效进店转化率由 ${snapshot.baselineKPIs.coldEntryRate}% 提升至 ${snapshot.simulatedKPIs.coldEntryRate}%，冷热区均衡度达 ${snapshot.simulatedKPIs.balanceIndex}/100。建议优先联动【${hotPeak.store.shortName}】的溢出客流与【${coldTop.store.shortName}】的体验型消费，叠加“西巷霓虹光影导视 + 四罐区/北院微演艺锚点”，形成南门→主街→北院→西巷的闭环动线。`;
   }

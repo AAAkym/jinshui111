@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { STORE_MAP, type StoreNode } from '../data/oilFactoryData';
 import { createBurgerMascot } from '../scene/createBurgerMascot';
+import { getVoucherPayable, type QueueSource, type QueueVoucher } from '../engine/queueVoucher';
 import {
   createSignTexture,
   createSovietBrickPBR,
@@ -26,13 +27,11 @@ interface ShopItem {
 
 interface ShopInteriorModalProps {
   store: StoreNode;
-  hasActiveVoucher: boolean;
-  voucherCode?: string;
+  voucher?: QueueVoucher;
   onCloseToStreet: () => void;
-  /** Triggered inside hot store: take queue ticket & auto-walk mascot on street to cold partner */
-  onTakeQueueAndWalkToPartner: (hotStoreId: 'S03' | 'S04') => void;
-  /** Triggered inside cold/any store: record simulated conversion */
-  onSimulatedPurchaseOrRedeem: (storeId: string, amount: number, usedVoucher: boolean) => void;
+  onTakeQueueAndWalkToPartner: (hotStoreId: QueueSource) => void;
+  onRedeem: (storeId: string, code: string, itemPrice: number) => void;
+  onReturnToSource?: () => void;
 }
 
 function getStoreItems(store: StoreNode): {
@@ -44,7 +43,7 @@ function getStoreItems(store: StoreNode): {
     return {
       keeperTitle: '非遗/文创主理人 · 林店长（模拟访谈角色）',
       keeperQuote:
-        '“以前周末晚上主街全是人，但被老厂房挡着很少有人拐进西巷。现在有了主街等位85折联动券和暖光导视，不少等烤串的年轻人顺着导航过来做30分钟非遗扎染或挑伴手礼！”',
+        '体验前请比较活动时长和返场窗口。时间紧时可以选择即取伴手礼。',
       items: [
         { name: '中州·光阴手工香皂礼盒（联名款）', price: 58, tag: '销冠伴手礼' },
         { name: '30分钟古法板蓝根扎染方巾体验', price: 72, tag: '等位消磨首选' },
@@ -56,7 +55,7 @@ function getStoreItems(store: StoreNode): {
     return {
       keeperTitle: '夜市烤场店长 · 老陈（模拟访谈角色）',
       keeperQuote:
-        '“晚高峰七八点钟门前排三四十分钟，以前差不多三分之一的客人等烦了直接走掉。现在取号自动送西巷手作85折券，客人去逛一圈到点回来优先叫号，翻台稳多了！”',
+        '可以从这里取模拟排号，查看对应手作工坊的核销券和往返路线。',
       items: [
         { name: '烟囱炭火鲜切羊肉串双人餐', price: 88, tag: '必点招牌' },
         { name: '老郑州特色炒凉粉 + 冰镇果啤', price: 38, tag: '地道烟火' },
@@ -68,7 +67,7 @@ function getStoreItems(store: StoreNode): {
     return {
       keeperTitle: '主理人咖啡/调酒师 · 阿泽（模拟访谈角色）',
       keeperQuote:
-        '“白天大家喜欢坐在梧桐树和水泥管下喝手冲拍照，晚上民谣亮灯后微醺客群就起来了。延长到22:30营业后，晚间进店转化翻了一倍！”',
+        '可以体验分时营业、夜间活动和店内商品，观察场景切换时的模拟客流。',
       items: [
         { name: '“1952油脂厂”桂花拿铁手冲特调', price: 36, tag: '园区限定' },
         { name: '双子罐精酿小麦鲜啤品鉴杯组', price: 68, tag: '微醺民谣' },
@@ -79,7 +78,7 @@ function getStoreItems(store: StoreNode): {
   return {
     keeperTitle: '展馆策展/旅拍顾问 · 苏老师（模拟访谈角色）',
     keeperQuote:
-      '“18米无梁红砖筒拱和中州老制皂机都是活的工业博物馆。通过3D导览和集章动线，越来越多年轻人愿意从打卡墙一路逛进深度文化空间。”',
+      '展陈和旅拍点位串联了园区的工业遗存。可以先看路线，再选一个体验项目。',
     items: [
       { name: '“三块皂半部郑州史”文化纪念册+香皂', price: 48, tag: '馆藏精选' },
       { name: '旧铁轨复古胶片旅拍单人体验（6张精修）', price: 98, tag: '高客单人气' },
@@ -90,11 +89,11 @@ function getStoreItems(store: StoreNode): {
 
 export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
   store,
-  hasActiveVoucher,
-  voucherCode,
+  voucher,
   onCloseToStreet,
   onTakeQueueAndWalkToPartner,
-  onSimulatedPurchaseOrRedeem,
+  onRedeem,
+  onReturnToSource,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -102,10 +101,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
 
   const info = getStoreItems(store);
   const selectedItem = info.items[selectedIdx];
-  const discountedPrice =
-    store.zone === 'cold' && hasActiveVoucher
-      ? Math.round(selectedItem.price * 0.85)
-      : selectedItem.price;
+  const discountedPrice = voucher ? getVoucherPayable(voucher, selectedItem.price) : null;
 
   // ESC key exits shop back to street
   useEffect(() => {
@@ -582,15 +578,18 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
               </p>
             </div>
 
-            {/* Active Voucher Banner if user brought a queue-diversion coupon! */}
-            {store.zone === 'cold' && hasActiveVoucher && (
+            {voucher && (
               <div className="rounded-xl border border-emerald-400/50 bg-emerald-950/45 p-2.5 text-[11px] text-emerald-200">
                 <div className="flex items-center gap-1.5 font-bold text-emerald-300">
                   <Ticket className="h-4 w-4" />
-                  已持有主街等位联动券 {voucherCode ? `(${voucherCode})` : ''}
+                  {voucher.rule.label}（{voucher.code}）
                 </div>
                 <div className="mt-0.5 text-[10px]">
-                  本店全部手作/文创体验自动享 <strong>85 折模拟核销</strong> + 主街返场优先叫号！
+                  {voucher.redeemed
+                    ? '模拟核销成功，可沿返场路线回到原店。'
+                    : discountedPrice === null
+                      ? '当前商品未达用券门槛，可更换符合条件的体验或商品。'
+                      : '仅限本点位使用一次。'}
                 </div>
               </div>
             )}
@@ -603,10 +602,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
               <div className="space-y-1.5">
                 {info.items.map((item, idx) => {
                   const active = selectedIdx === idx;
-                  const finalP =
-                    store.zone === 'cold' && hasActiveVoucher
-                      ? Math.round(item.price * 0.85)
-                      : item.price;
+                  const finalP = (voucher && getVoucherPayable(voucher, item.price)) ?? item.price;
                   return (
                     <button
                       key={item.name}
@@ -648,10 +644,19 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
 
           {/* Bottom Action CTA Buttons */}
           <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+            {onReturnToSource && (
+              <button
+                type="button"
+                onClick={onReturnToSource}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-400/50 bg-cyan-500/15 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+              >
+                <Navigation className="h-4 w-4" /> 沿路线返场
+              </button>
+            )}
             {store.queueSpilloverSource && partnerStore ? (
               <button
                 type="button"
-                onClick={() => onTakeQueueAndWalkToPartner(store.id as 'S03' | 'S04')}
+                onClick={() => onTakeQueueAndWalkToPartner(store.id as QueueSource)}
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110"
               >
                 <Navigation className="h-4 w-4" />
@@ -662,25 +667,24 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                const usedVoucher = store.zone === 'cold' && hasActiveVoucher;
-                onSimulatedPurchaseOrRedeem(store.id, discountedPrice, usedVoucher);
-                setActionToast(
-                  usedVoucher
-                    ? `模拟核销成功！已体验「${selectedItem.name}」（模拟金额 ¥${discountedPrice}，无真实支付），冷区有效进店转化 +1！`
-                    : `模拟预约/下单成功！「${selectedItem.name}」（模拟金额 ¥${discountedPrice}，无真实支付），门店体验完成！`
-                );
+                if (voucher && discountedPrice !== null) {
+                  setActionToast(null);
+                  onRedeem(store.id, voucher.code, selectedItem.price);
+                } else {
+                  setActionToast(`模拟预约成功！「${selectedItem.name}」（模拟金额 ¥${selectedItem.price}，无真实支付）。`);
+                }
               }}
               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110"
             >
-              {store.zone === 'cold' && hasActiveVoucher ? (
+              {discountedPrice !== null ? (
                 <>
                   <Sparkles className="h-4 w-4" />
-                  立即用85折联动券模拟核销（¥{discountedPrice}）
+                  模拟核销（¥{discountedPrice}）
                 </>
               ) : (
                 <>
                   <ShoppingBag className="h-4 w-4" />
-                  模拟预约/体验「{selectedItem.name.slice(0, 9)}…」（¥{discountedPrice}）
+                  模拟预约/体验「{selectedItem.name.slice(0, 9)}…」（¥{selectedItem.price}）
                 </>
               )}
             </button>
