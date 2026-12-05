@@ -402,11 +402,11 @@ function createBottomBunCushion(matBun: THREE.Material): THREE.Mesh {
 function createBeefPattyHorseshoe(matPatty: THREE.Material): THREE.Group {
   const group = new THREE.Group();
   const arcPts: THREE.Vector3[] = [];
-  const startAngle = 1.24; // ~71 deg from +Z (character's left cheek)
-  const endAngle = Math.PI * 2 - 1.24; // ~289 deg (character's right cheek)
+  const startAngle = 1.34; // ~77 deg from +Z (tucked neatly behind cheeks!)
+  const endAngle = Math.PI * 2 - 1.34; // ~283 deg
   const steps = 32;
-  const rx = 0.565;
-  const rz = 0.545;
+  const rx = 0.548;
+  const rz = 0.542;
   const yCenter = -0.015;
 
   for (let i = 0; i <= steps; i++) {
@@ -417,14 +417,14 @@ function createBeefPattyHorseshoe(matPatty: THREE.Material): THREE.Group {
 
   const curve = new THREE.CatmullRomCurve3(arcPts);
   const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.088, 16, false), matPatty);
-  tube.scale.set(1.0, 0.96, 1.0);
+  tube.scale.set(1.0, 0.80, 1.0);
   tube.castShadow = true;
   tube.receiveShadow = true;
   group.add(tube);
 
   // Smooth rounded hemispherical caps at both cheek ends so patty never shows hollow open tube ends!
   const capGeo = new THREE.SphereGeometry(0.086, 14, 12);
-  capGeo.scale(1.0, 0.96, 1.0);
+  capGeo.scale(0.85, 0.80, 0.95);
   for (const endPt of [arcPts[0], arcPts[arcPts.length - 1]]) {
     const cap = new THREE.Mesh(capGeo, matPatty);
     cap.position.copy(endPt);
@@ -433,6 +433,132 @@ function createBeefPattyHorseshoe(matPatty: THREE.Material): THREE.Group {
   }
 
   return group;
+}
+
+function createArmPlushTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  // u (x): around arm circumference (inner crease darker warm honey, outer sunlit butter-yellow)
+  // v (y): along arm length (subtle warm shadow near wrist & palm underside so side view pops!)
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#ffe26a');
+  grad.addColorStop(0.65, '#ffe062');
+  grad.addColorStop(0.88, '#f5c742');
+  grad.addColorStop(1.0, '#eab332');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal contour shading so the arm reads crisply against the yellow belly in side view
+  const sideGrad = ctx.createLinearGradient(0, 0, w, 0);
+  sideGrad.addColorStop(0.0, 'rgba(180, 108, 12, 0.16)');
+  sideGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.05)');
+  sideGrad.addColorStop(0.55, 'rgba(255, 248, 200, 0.08)');
+  sideGrad.addColorStop(0.85, 'rgba(180, 108, 12, 0.14)');
+  sideGrad.addColorStop(1.0, 'rgba(180, 108, 12, 0.16)');
+  ctx.fillStyle = sideGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Builds a seamlessly blended, gently curved, tapered plush Nailong arm with crisp
+ * armpit separation, a plump rounded mitten paw, and a cute inner thumb bud!
+ */
+function createSculptedPlushArm(xSign: number, matArmPlush: THREE.Material): THREE.Group {
+  const pivot = new THREE.Group();
+  // Anchor inside the smooth upper-shoulder slope right beneath the bottom bun
+  pivot.position.set(xSign * 0.25, 0.77, -0.01);
+
+  // Organic curved arm centerline: smooth sloping shoulder -> clear V-gap beside tummy -> cute curved paw
+  const spinePts = [
+    new THREE.Vector3(0.0, 0.0, 0.0),
+    new THREE.Vector3(xSign * 0.115, -0.055, 0.004),
+    new THREE.Vector3(xSign * 0.225, -0.155, 0.014),
+    new THREE.Vector3(xSign * 0.292, -0.265, 0.022),
+    new THREE.Vector3(xSign * 0.296, -0.338, 0.028),
+    new THREE.Vector3(xSign * 0.275, -0.382, 0.034),
+  ];
+  const spineCurve = new THREE.CatmullRomCurve3(spinePts);
+
+  // Smoothly tapered upper arm into a plump rounded mitten paw (no skinny cone tip!)
+  const radiusAt = (t: number): number => {
+    if (t >= 0.999) return 0.001;
+    // Plump rounded hemispherical paw closure over the final 16%
+    if (t > 0.84) {
+      const u = (t - 0.84) / 0.16;
+      const pawR = 0.068;
+      return pawR * Math.sqrt(Math.max(0.0001, 1 - u * u));
+    }
+    // Gentle organic taper from 0.098 shoulder root -> 0.066 wrist -> slight 0.068 palm fullness
+    const u = t / 0.84;
+    const base = THREE.MathUtils.lerp(0.098, 0.066, Math.pow(u, 0.78));
+    const palmBump = u > 0.7 ? Math.sin(((u - 0.7) / 0.3) * Math.PI) * 0.004 : 0;
+    return base + palmBump;
+  };
+
+  const lenSegs = 30;
+  const radSegs = 20;
+  const frames = spineCurve.computeFrenetFrames(lenSegs, false);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= lenSegs; i++) {
+    const t = i / lenSegs;
+    const center = spineCurve.getPointAt(t);
+    const N = frames.normals[i];
+    const B = frames.binormals[i];
+    const r = radiusAt(t);
+
+    for (let j = 0; j <= radSegs; j++) {
+      const phi = (j / radSegs) * Math.PI * 2;
+      const cosP = Math.cos(phi);
+      const sinP = Math.sin(phi);
+      const vx = center.x + (N.x * cosP + B.x * sinP) * r;
+      const vy = center.y + (N.y * cosP + B.y * sinP) * r;
+      const vz = center.z + (N.z * cosP + B.z * sinP) * r;
+      positions.push(vx, vy, vz);
+      uvs.push(j / radSegs, t);
+    }
+  }
+
+  const stride = radSegs + 1;
+  for (let i = 0; i < lenSegs; i++) {
+    for (let j = 0; j < radSegs; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = (i + 1) * stride + j;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const armGeo = new THREE.BufferGeometry();
+  armGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  armGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  armGeo.setIndex(indices);
+  armGeo.computeVertexNormals();
+
+  const armMesh = new THREE.Mesh(armGeo, matArmPlush);
+  armMesh.castShadow = true;
+  armMesh.receiveShadow = true;
+  pivot.add(armMesh);
+
+  // Cute distinct rounded inner-front thumb bud (clearly visible in front, side & back views!)
+  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.032, 8, 12), matArmPlush);
+  thumb.position.set(xSign * 0.242, -0.326, 0.068);
+  thumb.rotation.set(0.32, 0, -xSign * 0.48);
+  thumb.castShadow = true;
+  pivot.add(thumb);
+
+  return pivot;
 }
 
 /**
@@ -477,10 +603,16 @@ export function createBurgerMascot(): BurgerMascotHandle {
   const pattyTex = createBeefPattyTexture();
   const faceTex = createYellowPlushFaceTexture();
   const coinTex = createMedallionTexture();
+  const armTex = createArmPlushTexture();
 
   const matYellowPlush = new THREE.MeshStandardMaterial({
     color: '#ffe26a',
     roughness: 0.76,
+    metalness: 0.02,
+  });
+  const matArmPlush = new THREE.MeshStandardMaterial({
+    map: armTex,
+    roughness: 0.74,
     metalness: 0.02,
   });
   const matFacePlush = new THREE.MeshStandardMaterial({
@@ -555,10 +687,10 @@ export function createBurgerMascot(): BurgerMascotHandle {
   const evalTorsoSurface = (s: number, theta: number, margin = 0): THREE.Vector3 => {
     const sc = THREE.MathUtils.clamp(s, -0.999, 0.999);
     const baseR = Math.sqrt(Math.max(0, 1 - sc * sc));
-    // Authentic pear-shaped Nailong belly: chubbier low tummy, trimmer collar!
-    const pearScale = 1.0 - 0.14 * sc + 0.06 * (1 - sc * sc);
-    const rx = 0.445 * baseR * pearScale;
-    const rz = 0.415 * baseR * pearScale;
+    // Authentic pear-shaped Nailong belly: trimmer upper chest so arms get crisp armpit V-separation!
+    const pearScale = 1.0 - 0.16 * sc + 0.05 * (1 - sc * sc);
+    const rx = 0.420 * baseR * pearScale;
+    const rz = 0.405 * baseR * pearScale;
     const p = new THREE.Vector3(
       Math.sin(theta) * rx,
       torsoCenterY + sc * torsoHalfH,
@@ -644,10 +776,10 @@ export function createBurgerMascot(): BurgerMascotHandle {
   bodyGroup.add(coin);
 
   // ==================== 4. MINI-BURGER CROSSBODY PURSE (OUTSIDE BELLY, ZERO CLIPPING!) ====================
-  const bagTheta = -0.62; // Character's front-right belly hip (viewer's left in front view!)
+  const bagTheta = -0.52; // Character's front-right belly pocket (viewer's left, cleanly clear of right hand!)
   const bagS = strapHeightAtTheta(bagTheta);
   const bagNormal = evalTorsoNormal(bagS, bagTheta);
-  const bagBasePos = evalTorsoSurface(bagS, bagTheta, 0.118);
+  const bagBasePos = evalTorsoSurface(bagS, bagTheta, 0.115);
 
   const bagGroup = new THREE.Group();
   bagGroup.position.copy(bagBasePos);
@@ -717,20 +849,9 @@ export function createBurgerMascot(): BurgerMascotHandle {
   const rightLeg = makeLeg(-1);
   bodyGroup.add(leftLeg, rightLeg);
 
-  // ==================== 6. CUTE OUTWARD-ANGLED STUBBY ARMS ====================
-  const makeArm = (xSign: number) => {
-    const pivot = new THREE.Group();
-    // Placed squarely on the side flanks, well behind the front-hip mini-burger purse & below the shoulder strap!
-    pivot.position.set(xSign * 0.425, 0.67, -0.02);
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.096, 0.17, 8, 14), matYellowPlush);
-    arm.position.set(xSign * 0.085, -0.135, 0);
-    arm.rotation.z = xSign * 0.44;
-    arm.castShadow = true;
-    pivot.add(arm);
-    return pivot;
-  };
-  const leftArm = makeArm(1);
-  const rightArm = makeArm(-1);
+  // ==================== 6. SEAMLESS TAPERED PLUSH ARMS & MITTEN HANDS ====================
+  const leftArm = createSculptedPlushArm(1, matArmPlush);
+  const rightArm = createSculptedPlushArm(-1, matArmPlush);
   bodyGroup.add(leftArm, rightArm);
 
   // ==================== 7. HEAD & ZERO-CLIPPING MULTI-LAYER SESAME BURGER HOOD ====================
