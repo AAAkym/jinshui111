@@ -9,6 +9,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
+  STORES,
   STORE_MAP,
   STREET_EDGES,
   STREET_WAYPOINTS,
@@ -21,6 +22,7 @@ import type {
   StoreHourlyMetrics,
 } from '../engine/simulation';
 import { buildOilFactoryWorld } from '../scene/buildOilFactoryWorld';
+import { createBurgerMascot } from '../scene/createBurgerMascot';
 import {
   createContactAOTexture,
   createSignTexture,
@@ -50,6 +52,14 @@ interface OilFactorySceneProps {
   cameraPresetRequest: { preset: CameraPreset; seq: number } | null;
   focusStoreRequest: { storeId: string; seq: number } | null;
   customGlbUrl?: string | null;
+  /** Street-level Burger Mascot roaming mode */
+  roamMode?: boolean;
+  firstPerson?: boolean;
+  pauseRoamInput?: boolean;
+  autoWalkRequest?: { seq: number } | null;
+  teleportStoreRequest?: { storeId: string; seq: number } | null;
+  onNearStoreChange?: (storeId: string | null) => void;
+  onAutoWalkArrived?: (storeId: string) => void;
 }
 
 interface ProjectedLabel {
@@ -262,6 +272,13 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   cameraPresetRequest,
   focusStoreRequest,
   customGlbUrl,
+  roamMode = false,
+  firstPerson = false,
+  pauseRoamInput = false,
+  autoWalkRequest = null,
+  teleportStoreRequest = null,
+  onNearStoreChange,
+  onAutoWalkArrived,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const customModelGroupRef = useRef<THREE.Group | null>(null);
@@ -275,6 +292,11 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   const activeRouteRef = useRef(activeRoute);
   const droneCruiseRef = useRef(droneCruise);
   const onCancelCruiseRef = useRef(onCancelDroneCruise);
+  const roamModeRef = useRef(roamMode);
+  const firstPersonRef = useRef(firstPerson);
+  const pauseRoamRef = useRef(pauseRoamInput);
+  const onNearStoreRef = useRef(onNearStoreChange);
+  const onAutoWalkArrivedRef = useRef(onAutoWalkArrived);
 
   snapshotRef.current = snapshot;
   displayHourRef.current = displayHour;
@@ -284,6 +306,22 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   activeRouteRef.current = activeRoute;
   droneCruiseRef.current = droneCruise;
   onCancelCruiseRef.current = onCancelDroneCruise;
+  roamModeRef.current = roamMode;
+  firstPersonRef.current = firstPerson;
+  pauseRoamRef.current = pauseRoamInput;
+  onNearStoreRef.current = onNearStoreChange;
+  onAutoWalkArrivedRef.current = onAutoWalkArrived;
+
+  // Player mascot persistent state across mode switches
+  const playerStateRef = useRef({
+    pos: new THREE.Vector3(12, 0.12, 40),
+    yaw: 0, // 0 = looking North (-Z) up East Tree-Lined Avenue!
+    pitch: 0.08,
+    autoWalking: false,
+    autoSegIdx: 0,
+    autoSegT: 0,
+    wasRoam: false,
+  });
 
   const cameraGoalRef = useRef<{
     pos: THREE.Vector3;
@@ -309,6 +347,12 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     if (!focusStoreRequest) return;
     const store = STORE_MAP[focusStoreRequest.storeId];
     if (!store) return;
+    if (roamModeRef.current) {
+      // In roam mode, teleport mascot right to that store's front entrance!
+      playerStateRef.current.pos.set(store.entrancePos[0], 0.12, store.entrancePos[2] + 2.2);
+      playerStateRef.current.autoWalking = false;
+      return;
+    }
     const [sx, , sz] = store.position;
     cameraGoalRef.current = {
       pos: new THREE.Vector3(sx + (sx >= 0 ? -22 : 22), 20, sz + 26),
@@ -316,6 +360,25 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       active: true,
     };
   }, [focusStoreRequest]);
+
+  useEffect(() => {
+    if (!teleportStoreRequest) return;
+    const store = STORE_MAP[teleportStoreRequest.storeId];
+    if (!store) return;
+    playerStateRef.current.pos.set(store.entrancePos[0], 0.12, store.entrancePos[2] + 2.0);
+    playerStateRef.current.autoWalking = false;
+  }, [teleportStoreRequest]);
+
+  useEffect(() => {
+    if (!autoWalkRequest) return;
+    const route = activeRouteRef.current;
+    if (route && route.points.length >= 2) {
+      playerStateRef.current.pos.set(route.points[0][0], 0.12, route.points[0][2]);
+      playerStateRef.current.autoWalking = true;
+      playerStateRef.current.autoSegIdx = 0;
+      playerStateRef.current.autoSegT = 0;
+    }
+  }, [autoWalkRequest]);
 
   useEffect(() => {
     if (!activeRoute) return;
@@ -885,6 +948,71 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     scene.add(customModelGroup);
     customModelGroupRef.current = customModelGroup;
 
+    // ==================== PLAYER 3D BURGER MASCOT (STREET ROAM HERO) ====================
+    const playerMascot = createBurgerMascot();
+    playerMascot.root.position.copy(playerStateRef.current.pos);
+    playerMascot.root.rotation.y = Math.PI; // Facing North (-Z)
+    playerMascot.root.visible = false;
+    scene.add(playerMascot.root);
+
+    // Keyboard & mouse-look handlers for Street Roam mode
+    const roamKeys = new Set<string>();
+    const isTypingElement = (el: EventTarget | null) => {
+      const tag = (el as HTMLElement | null)?.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    };
+    const onRoamKeyDown = (e: KeyboardEvent) => {
+      if (isTypingElement(e.target)) return;
+      roamKeys.add(e.code);
+    };
+    const onRoamKeyUp = (e: KeyboardEvent) => {
+      roamKeys.delete(e.code);
+    };
+    window.addEventListener('keydown', onRoamKeyDown);
+    window.addEventListener('keyup', onRoamKeyUp);
+
+    let isLookDragging = false;
+    let lastLookX = 0;
+    let lastLookY = 0;
+    const onRoamPointerMove = (e: PointerEvent) => {
+      if (!roamModeRef.current || !isLookDragging || pauseRoamRef.current) return;
+      const dx = e.clientX - lastLookX;
+      const dy = e.clientY - lastLookY;
+      lastLookX = e.clientX;
+      lastLookY = e.clientY;
+      playerStateRef.current.yaw -= dx * 0.0055;
+      playerStateRef.current.pitch = THREE.MathUtils.clamp(
+        playerStateRef.current.pitch + dy * 0.004,
+        -0.32,
+        0.48
+      );
+    };
+
+    const resolveStreetCollision = (nx: number, nz: number): [number, number] => {
+      let cx = THREE.MathUtils.clamp(nx, -44, 42);
+      let cz = THREE.MathUtils.clamp(nz, -43, 47);
+      const radius = 0.85;
+      for (const st of STORES) {
+        // Open-air canopies/plazas (S03 Zhuque market) allow strolling right among the tents!
+        if (st.style === 'zhuque_market') continue;
+        const [bx, , bz] = st.position;
+        const halfW = st.size[0] * 0.44 + radius;
+        const halfD = st.size[2] * 0.44 + radius;
+        const dx = cx - bx;
+        const dz = cz - bz;
+        if (Math.abs(dx) < halfW && Math.abs(dz) < halfD) {
+          const overlapX = halfW - Math.abs(dx);
+          const overlapZ = halfD - Math.abs(dz);
+          if (overlapX < overlapZ) {
+            cx += dx >= 0 ? overlapX : -overlapX;
+          } else {
+            cz += dz >= 0 ? overlapZ : -overlapZ;
+          }
+        }
+      }
+      return [cx, cz];
+    };
+
     // ==================== ANIMATED 3D PEDESTRIAN FIGURES (260 VISITORS) ====================
     const CROWD_COUNT = 260;
     const torsoGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.78, 7);
@@ -938,8 +1066,14 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      if (roamModeRef.current) {
+        isLookDragging = true;
+        lastLookX = e.clientX;
+        lastLookY = e.clientY;
+      }
     };
     const onPointerUp = (e: PointerEvent) => {
+      isLookDragging = false;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -952,7 +1086,8 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointermove', onRoamPointerMove);
 
     const onResize = () => {
       if (!container) return;
@@ -971,6 +1106,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     let labelTick = 0;
     let lastHeatSig = '';
     let droneAngle = 0.25;
+    let lastNearStoreId: string | null = null;
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
@@ -985,30 +1121,175 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
           ? { neonWayfinding: 0, crossCoupon: 0, popupAnchor: 'none', nightExtension: false }
           : snap.params;
       const curLayers = layersRef.current;
+      const isRoam = roamModeRef.current;
+      const ps = playerStateRef.current;
 
-      // 1) Camera Drone Orbit Cruise OR Preset Fly-To Tween
-      if (droneCruiseRef.current) {
-        droneAngle += dt * 0.16;
-        const radius = 84;
-        camera.position.set(
-          Math.sin(droneAngle) * radius,
-          44 + Math.sin(droneAngle * 2) * 8,
-          Math.cos(droneAngle) * radius
-        );
-        controls.target.lerp(new THREE.Vector3(2, 6, 0), 0.05);
-      } else if (cameraGoalRef.current.active) {
-        camera.position.lerp(cameraGoalRef.current.pos, 0.16);
-        controls.target.lerp(cameraGoalRef.current.target, 0.16);
-        if (
-          camera.position.distanceTo(cameraGoalRef.current.pos) < 0.25 &&
-          controls.target.distanceTo(cameraGoalRef.current.target) < 0.25
-        ) {
-          camera.position.copy(cameraGoalRef.current.pos);
-          controls.target.copy(cameraGoalRef.current.target);
-          cameraGoalRef.current.active = false;
+      // 1) Street Roam Mode (Burger Mascot WASD / Auto-Walk) vs Bird's-Eye Camera
+      if (isRoam) {
+        controls.enabled = false;
+        ps.wasRoam = true;
+        playerMascot.root.visible = !firstPersonRef.current;
+
+        let moveX = 0;
+        let moveZ = 0;
+        let speedRatio = 0;
+
+        if (!pauseRoamRef.current) {
+          // Manual WASD input cancels auto-walk immediately so player always has full control
+          const forwardIn =
+            (roamKeys.has('KeyW') || roamKeys.has('ArrowUp') ? 1 : 0) -
+            (roamKeys.has('KeyS') || roamKeys.has('ArrowDown') ? 1 : 0);
+          const rightIn =
+            (roamKeys.has('KeyD') || roamKeys.has('ArrowRight') ? 1 : 0) -
+            (roamKeys.has('KeyA') || roamKeys.has('ArrowLeft') ? 1 : 0);
+
+          if (forwardIn !== 0 || rightIn !== 0) {
+            ps.autoWalking = false;
+            const fx = -Math.sin(ps.yaw);
+            const fz = -Math.cos(ps.yaw);
+            const rx = Math.cos(ps.yaw);
+            const rz = -Math.sin(ps.yaw);
+            moveX = fx * forwardIn + rx * rightIn;
+            moveZ = fz * forwardIn + rz * rightIn;
+            const len = Math.hypot(moveX, moveZ);
+            if (len > 0.001) {
+              moveX /= len;
+              moveZ /= len;
+            }
+            const sprint = roamKeys.has('ShiftLeft') || roamKeys.has('ShiftRight');
+            const walkSpeed = sprint ? 15.5 : 9.8;
+            const [cx, cz] = resolveStreetCollision(
+              ps.pos.x + moveX * walkSpeed * dt,
+              ps.pos.z + moveZ * walkSpeed * dt
+            );
+            ps.pos.set(cx, 0.12, cz);
+            speedRatio = sprint ? 1.35 : 1.0;
+
+            const targetRot = Math.atan2(moveX, moveZ);
+            let diff = targetRot - playerMascot.root.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            playerMascot.root.rotation.y += diff * 0.22;
+          } else if (ps.autoWalking && activeRouteRef.current) {
+            const pts = activeRouteRef.current.points;
+            if (ps.autoSegIdx < pts.length - 1) {
+              const a = pts[ps.autoSegIdx];
+              const b = pts[ps.autoSegIdx + 1];
+              const segDist = Math.max(0.1, Math.hypot(b[0] - a[0], b[2] - a[2]));
+              const autoSpeed = 11.2;
+              ps.autoSegT += (autoSpeed * dt) / segDist;
+              if (ps.autoSegT >= 1) {
+                ps.autoSegIdx++;
+                ps.autoSegT = 0;
+              }
+              const curIdx = Math.min(ps.autoSegIdx, pts.length - 1);
+              const nextIdx = Math.min(curIdx + 1, pts.length - 1);
+              const px = THREE.MathUtils.lerp(pts[curIdx][0], pts[nextIdx][0], ps.autoSegT);
+              const pz = THREE.MathUtils.lerp(pts[curIdx][2], pts[nextIdx][2], ps.autoSegT);
+              ps.pos.set(px, 0.12, pz);
+              speedRatio = 1.1;
+
+              const dirX = b[0] - a[0];
+              const dirZ = b[2] - a[2];
+              if (Math.hypot(dirX, dirZ) > 0.05) {
+                const targetRot = Math.atan2(dirX, dirZ);
+                let diff = targetRot - playerMascot.root.rotation.y;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                playerMascot.root.rotation.y += diff * 0.2;
+
+                // Smoothly align chase camera behind direction of travel
+                const desiredYaw = Math.atan2(-dirX, -dirZ);
+                let yawDiff = desiredYaw - ps.yaw;
+                while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+                while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+                ps.yaw += yawDiff * 0.06;
+              }
+            } else {
+              ps.autoWalking = false;
+              onAutoWalkArrivedRef.current?.(activeRouteRef.current.toId);
+            }
+          }
         }
+
+        playerMascot.root.position.copy(ps.pos);
+        playerMascot.updateAnimation(elapsed, speedRatio);
+
+        // Position 3rd-person over-shoulder or 1st-person street-level camera
+        if (firstPersonRef.current) {
+          const eyePos = new THREE.Vector3(ps.pos.x, 1.75, ps.pos.z);
+          camera.position.lerp(eyePos, 0.35);
+          const lookAtPt = new THREE.Vector3(
+            ps.pos.x - Math.sin(ps.yaw) * 12,
+            1.75 - Math.sin(ps.pitch) * 7,
+            ps.pos.z - Math.cos(ps.yaw) * 12
+          );
+          camera.lookAt(lookAtPt);
+        } else {
+          const camDist = 6.2;
+          const camH = Math.max(1.25, 2.75 + Math.sin(ps.pitch) * 3.2);
+          const desiredCam = new THREE.Vector3(
+            ps.pos.x + Math.sin(ps.yaw) * camDist,
+            camH,
+            ps.pos.z + Math.cos(ps.yaw) * camDist
+          );
+          camera.position.lerp(desiredCam, 0.22);
+          camera.lookAt(ps.pos.x, 1.58 - Math.sin(ps.pitch) * 1.3, ps.pos.z);
+        }
+
+        // Detect nearest store doorway within 8.2m for "Press E to Enter Shop"
+        let nearestId: string | null = null;
+        let nearestDist = 8.2;
+        for (const st of STORES) {
+          const d = Math.hypot(ps.pos.x - st.entrancePos[0], ps.pos.z - st.entrancePos[2]);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestId = st.id;
+          }
+        }
+        if (nearestId !== lastNearStoreId) {
+          lastNearStoreId = nearestId;
+          onNearStoreRef.current?.(nearestId);
+        }
+      } else {
+        controls.enabled = true;
+        playerMascot.root.visible = false;
+        if (ps.wasRoam) {
+          ps.wasRoam = false;
+          if (lastNearStoreId !== null) {
+            lastNearStoreId = null;
+            onNearStoreRef.current?.(null);
+          }
+          cameraGoalRef.current = {
+            pos: new THREE.Vector3(...CAMERA_PRESETS.overview.pos),
+            target: new THREE.Vector3(...CAMERA_PRESETS.overview.target),
+            active: true,
+          };
+        }
+
+        if (droneCruiseRef.current) {
+          droneAngle += dt * 0.16;
+          const radius = 84;
+          camera.position.set(
+            Math.sin(droneAngle) * radius,
+            44 + Math.sin(droneAngle * 2) * 8,
+            Math.cos(droneAngle) * radius
+          );
+          controls.target.lerp(new THREE.Vector3(2, 6, 0), 0.05);
+        } else if (cameraGoalRef.current.active) {
+          camera.position.lerp(cameraGoalRef.current.pos, 0.16);
+          controls.target.lerp(cameraGoalRef.current.target, 0.16);
+          if (
+            camera.position.distanceTo(cameraGoalRef.current.pos) < 0.25 &&
+            controls.target.distanceTo(cameraGoalRef.current.target) < 0.25
+          ) {
+            camera.position.copy(cameraGoalRef.current.pos);
+            controls.target.copy(cameraGoalRef.current.target);
+            cameraGoalRef.current.active = false;
+          }
+        }
+        controls.update();
       }
-      controls.update();
 
       // 2) Continuous Physical Sky, Sun, IBL & Bloom Lighting Interpolation
       const lit = sampleLighting(curHour);
@@ -1257,9 +1538,12 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onRoamKeyDown);
+      window.removeEventListener('keyup', onRoamKeyUp);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointermove', onRoamPointerMove);
       controls.removeEventListener('start', cancelAutoMotion);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
       envRT.dispose();
       pmrem.dispose();

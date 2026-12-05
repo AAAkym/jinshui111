@@ -6,8 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  DoorOpen,
   Eye,
   Flame,
+  Footprints,
   Info,
   Layers,
   MapPin,
@@ -49,6 +51,7 @@ import {
   type SceneLayers,
 } from './components/OilFactoryScene';
 import { ComparisonCharts } from './components/ComparisonCharts';
+import { ShopInteriorModal } from './components/ShopInteriorModal';
 
 interface SimulatedTicket {
   ticketNo: string;
@@ -144,6 +147,54 @@ export function App() {
   const [customGlbName, setCustomGlbName] = useState<string | null>(null);
   const glbInputRef = useRef<HTMLInputElement>(null);
 
+  // Burger Mascot Street Roam & 3D Shop Interior State
+  const [roamMode, setRoamMode] = useState(false);
+  const [firstPerson, setFirstPerson] = useState(false);
+  const [nearStoreId, setNearStoreId] = useState<string | null>(null);
+  const [interiorStoreId, setInteriorStoreId] = useState<string | null>(null);
+  const [autoWalkReq, setAutoWalkReq] = useState<{ seq: number } | null>(null);
+  const [teleportStoreReq, setTeleportStoreReq] = useState<{
+    storeId: string;
+    seq: number;
+  } | null>(null);
+  const [liveRedemptionCount, setLiveRedemptionCount] = useState(0);
+
+  const toggleRoamMode = useCallback((nextRoam?: boolean) => {
+    setRoamMode((prev) => {
+      const target = nextRoam !== undefined ? nextRoam : !prev;
+      if (target) {
+        setDroneCruise(false);
+        setLeftOpen(false);
+        setRightOpen(false);
+        setSelectedStoreId(null);
+      } else {
+        setLeftOpen(true);
+        setRightOpen(true);
+        setFirstPerson(false);
+      }
+      return target;
+    });
+  }, []);
+
+  // Global keyboard shortcuts: [V] toggle 1st/3rd person in roam mode, [E] enter nearest/selected shop
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (interiorStoreId) return;
+      if (e.code === 'KeyV' && roamMode) {
+        setFirstPerson((fp) => !fp);
+      } else if (e.code === 'KeyE') {
+        const targetStore = nearStoreId ?? selectedStoreId;
+        if (targetStore) {
+          setInteriorStoreId(targetStore);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [roamMode, nearStoreId, selectedStoreId, interiorStoreId]);
+
   const handleGlbFile = useCallback((file: File | undefined) => {
     if (!file) return;
     setCustomGlbUrl((prev) => {
@@ -182,8 +233,23 @@ export function App() {
   }, []);
 
   const triggerCameraPreset = (preset: CameraPreset) => {
+    if (roamMode) setRoamMode(false);
     setDroneCruise(false);
     setCameraPresetReq((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  const startMascotWalkAlongRoute = (fromId: string, toStoreId: string) => {
+    const route = findParkRoute(fromId, toStoreId);
+    if (!route) return;
+    setActiveRoute(route);
+    setDroneCruise(false);
+    setRoamMode(true);
+    setFirstPerson(false);
+    setLeftOpen(false);
+    setRightOpen(false);
+    setSelectedStoreId(null);
+    setInteriorStoreId(null);
+    setAutoWalkReq((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
   };
 
   const handleCancelDroneCruise = useCallback(() => {
@@ -325,6 +391,15 @@ export function App() {
           cameraPresetRequest={cameraPresetReq}
           focusStoreRequest={focusStoreReq}
           customGlbUrl={customGlbUrl}
+          roamMode={roamMode}
+          firstPerson={firstPerson}
+          pauseRoamInput={Boolean(interiorStoreId || showMethodModal)}
+          autoWalkRequest={autoWalkReq}
+          teleportStoreRequest={teleportStoreReq}
+          onNearStoreChange={setNearStoreId}
+          onAutoWalkArrived={(arrivedId) => {
+            setNearStoreId(arrivedId);
+          }}
         />
       </div>
 
@@ -353,30 +428,46 @@ export function App() {
           </div>
         </div>
 
-        {/* Center Dramatic Before / After Mode Toggle */}
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/90 p-1 shadow-xl backdrop-blur-md">
+        {/* Center Dramatic Before / After Mode Toggle + Burger Mascot Street Roam Button */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/90 p-1 shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setViewMode('baseline')}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'baseline'
+                  ? 'bg-red-500/90 text-white shadow-md shadow-red-950/60'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              改造前 · 现状
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('simulated')}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'simulated'
+                  ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 shadow-md shadow-emerald-950/60'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              改造后 · 推演
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setViewMode('baseline')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              viewMode === 'baseline'
-                ? 'bg-red-500/90 text-white shadow-md shadow-red-950/60'
-                : 'text-slate-400 hover:text-white'
+            onClick={() => toggleRoamMode()}
+            className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold shadow-xl transition-all ${
+              roamMode
+                ? 'border-amber-300 bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 ring-2 ring-amber-300/50'
+                : 'border-amber-400/50 bg-slate-900/90 text-amber-200 hover:bg-amber-500/20'
             }`}
+            title="切换汉堡萌宠第一/第三人称上街走动并推门进店体验"
           >
-            改造前 · 现状基准
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('simulated')}
-            className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-              viewMode === 'simulated'
-                ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 shadow-md shadow-emerald-950/60'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            改造后 · 孪生推演
+            <Footprints className="h-4 w-4" />
+            {roamMode ? '退出逛街 · 回大屏' : '🍔 萌宠逛街进店'}
           </button>
         </div>
 
@@ -491,7 +582,7 @@ export function App() {
         <button
           type="button"
           onClick={() => setLeftOpen(true)}
-          className="pointer-events-auto absolute left-3 top-20 z-20 flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/90 px-2.5 py-2 text-xs font-semibold text-orange-300 shadow-lg backdrop-blur-md hover:border-orange-400"
+          className="pointer-events-auto absolute left-3 top-24 z-20 flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/90 px-2.5 py-2 text-xs font-semibold text-orange-300 shadow-lg backdrop-blur-md hover:border-orange-400"
         >
           <ChevronRight className="h-4 w-4" />
           推演与检索
@@ -740,6 +831,17 @@ export function App() {
                   <div className="mt-1 rounded bg-emerald-500/15 px-1.5 py-1 text-emerald-200">
                     {simulatedTicket.voucherText}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const srcId = simulatedTicket.ticketNo.startsWith('YK') ? 'S03' : 'S04';
+                      startMascotWalkAlongRoute(srcId, simulatedTicket.partnerStoreId);
+                    }}
+                    className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md bg-gradient-to-r from-amber-400 to-emerald-400 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:brightness-110"
+                  >
+                    <Footprints className="h-3.5 w-3.5" />
+                    派汉堡萌宠沿 3D 导航走过去进店！
+                  </button>
                 </div>
               )}
             </div>
@@ -1285,14 +1387,22 @@ export function App() {
             </div>
           </div>
 
-          <div className="mt-2 flex gap-1.5">
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              onClick={() => triggerRouteToStore('GATE', selectedStoreComp.store.id)}
-              className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+              onClick={() => setInteriorStoreId(selectedStoreComp.store.id)}
+              className="col-span-2 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-orange-500 py-1.5 text-xs font-extrabold text-slate-950 shadow hover:brightness-110"
             >
-              <Navigation className="h-3 w-3" />
-              南门 3D 导航至此
+              <DoorOpen className="h-3.5 w-3.5" />
+              推门进 3D 店内体验 (快捷键 E)
+            </button>
+            <button
+              type="button"
+              onClick={() => startMascotWalkAlongRoute('GATE', selectedStoreComp.store.id)}
+              className="flex items-center justify-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+            >
+              <Footprints className="h-3 w-3" />
+              萌宠从南门走去
             </button>
             {selectedStoreComp.store.queueSpilloverSource ? (
               <button
@@ -1300,7 +1410,7 @@ export function App() {
                 onClick={() =>
                   triggerSimulatedQueueDiversion(selectedStoreComp.store.id as 'S03' | 'S04')
                 }
-                className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/20 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/20 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
               >
                 <Ticket className="h-3 w-3" />
                 模拟等位分流
@@ -1308,11 +1418,11 @@ export function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => triggerRouteToStore('S03', selectedStoreComp.store.id)}
-                className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-sky-500/50 bg-sky-500/20 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                onClick={() => startMascotWalkAlongRoute('S03', selectedStoreComp.store.id)}
+                className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/50 bg-sky-500/20 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
               >
                 <Compass className="h-3 w-3" />
-                从烟囱主街导流
+                萌宠从烤场导流
               </button>
             )}
           </div>
@@ -1339,6 +1449,92 @@ export function App() {
             </div>
           )}
         </div>
+      )}
+
+      {/* ==================== ROAM HUD & DOORWAY ENTER PROMPT ==================== */}
+      {roamMode && (
+        <div className="pointer-events-auto absolute left-1/2 top-16 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-amber-400/45 bg-slate-950/88 px-3.5 py-2 text-[11px] shadow-2xl backdrop-blur-md">
+          <span className="font-bold text-amber-300">
+            🍔 {firstPerson ? '第一人称平视' : '第三人称汉堡萌宠'}逛街中
+          </span>
+          <span className="hidden text-slate-300 md:inline">
+            <kbd className="rounded bg-slate-800 px-1 text-amber-200">WASD</kbd> 走动 ·{' '}
+            <kbd className="rounded bg-slate-800 px-1 text-amber-200">Shift</kbd> 快跑 · 鼠标拖拽转视角 ·{' '}
+            <kbd className="rounded bg-slate-800 px-1 text-amber-200">E</kbd> 进店
+          </span>
+          <button
+            type="button"
+            onClick={() => setFirstPerson((fp) => !fp)}
+            className="rounded-lg border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/30"
+          >
+            切视角 [V]
+          </button>
+          {activeRoute && (
+            <button
+              type="button"
+              onClick={() => setAutoWalkReq((prev) => ({ seq: (prev?.seq ?? 0) + 1 }))}
+              className="rounded-lg border border-emerald-400/50 bg-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/35"
+            >
+              自动跟导航走
+            </button>
+          )}
+          {liveRedemptionCount > 0 && (
+            <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              实景探店核销 +{liveRedemptionCount}
+            </span>
+          )}
+        </div>
+      )}
+
+      {roamMode && nearStoreId && STORE_MAP[nearStoreId] && !interiorStoreId && (
+        <div className="pointer-events-auto absolute bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-amber-400/70 bg-slate-950/92 px-4 py-2.5 shadow-2xl ring-2 ring-amber-400/30 backdrop-blur-md">
+          <div>
+            <div className="text-[10px] font-semibold text-amber-300">
+              已走到店铺门口 · {STORE_MAP[nearStoreId].category}
+            </div>
+            <div className="text-sm font-extrabold text-white">{STORE_MAP[nearStoreId].name}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setInteriorStoreId(nearStoreId)}
+            className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-lg transition hover:scale-105"
+          >
+            <DoorOpen className="h-4 w-4" />
+            推门进店体验 [E]
+          </button>
+        </div>
+      )}
+
+      {/* ==================== 3D INTERACTIVE SHOP INTERIOR MODAL ==================== */}
+      {interiorStoreId && STORE_MAP[interiorStoreId] && (
+        <ShopInteriorModal
+          store={STORE_MAP[interiorStoreId]}
+          hasActiveVoucher={Boolean(simulatedTicket)}
+          voucherCode={simulatedTicket?.ticketNo}
+          onCloseToStreet={() => {
+            const exitedId = interiorStoreId;
+            setInteriorStoreId(null);
+            if (!roamMode) {
+              toggleRoamMode(true);
+              setTeleportStoreReq((prev) => ({
+                storeId: exitedId,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+            }
+          }}
+          onTakeQueueAndWalkToPartner={(hotId) => {
+            triggerSimulatedQueueDiversion(hotId);
+            const partnerId = STORE_MAP[hotId].diversionPartnerId;
+            if (partnerId) {
+              startMascotWalkAlongRoute(hotId, partnerId);
+            }
+          }}
+          onSimulatedPurchaseOrRedeem={(_sid, _amt, usedVoucher) => {
+            if (usedVoucher || STORE_MAP[interiorStoreId].zone === 'cold') {
+              setLiveRedemptionCount((c) => c + 1);
+            }
+          }}
+        />
       )}
 
       {/* ==================== BOTTOM DIURNAL TIMELINE BAR ==================== */}
