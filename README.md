@@ -2,7 +2,7 @@
 
 > **数智金水·青年黑客松（首届河南省大学生人工智能创新挑战赛）· 赛道一（3D 数智商圈）**  
 > **目标商圈**：郑州市金水区 · 郑州记忆·1952油化厂创意园（黄河路 68 号）  
-> **数据口径**：园区结构、代表点位与客流规模参考公开资料。分时客流、等位、券与营收为模拟推演，系统离线运行。
+> **数据口径**：园区结构、代表点位与客流规模参考公开资料。分时客流、等位、券与营收为模拟推演，3D 可离线使用，两个 H5 通过同一服务联动。
 
 当前版本的[公开调研与动线规划](deliverables/油化厂公开调研与动线规划.md)包含来源、与原模拟版的对照、三园安排和现场试点方法。
 
@@ -10,23 +10,30 @@
 
 ## 一、快速启动与运行（队友接力指南）
 
-### 方式 A：零环境直接看成品（评委验收 / 录屏推荐）
-用 Chrome 或 Edge 双击打开以下文件。
+### 四区店铺与双端
 
-- [3D 数智商圈主系统](deliverables/郑州记忆油化厂3D数智商圈-可离线运行.html)
-- [5 分钟路演](deliverables/烟囱之下·动线新生-5分钟路演.html)，左右方向键翻页，F 全屏，N 打开讲稿。
+- [四区店铺 3D 离线版](deliverables/郑州记忆-四区店铺3D离线版.html)可单独打开，点「四区店铺街景」进入，支持俯瞰选店、门头对照和分流建议。
+- [三端演示包](deliverables/郑州记忆-四区3D与双端演示包.zip)含两个独立 H5、服务端和 3D。解压后运行 `node server/serve.mjs`。详见[启动、实拍依据与演示流程](deliverables/四区店铺与双端使用说明.md)。
+- 本机三个入口为 [3D 店铺俯瞰](http://127.0.0.1:17528/#street/all)、[游客 H5](http://127.0.0.1:17528/visitor.html)、[商家 H5](http://127.0.0.1:17528/merchant.html)。
+- [上一版 3D 离线程序](deliverables/郑州记忆油化厂3D数智商圈-可离线运行.html)及 [5 分钟路演](deliverables/烟囱之下·动线新生-5分钟路演.html)保留原样。
 
-### 方式 B：源码开发与继续迭代
-环境要求：`Node.js >= 18`（当前开发版本 `Node v24`）
+### 源码开发
+
+使用 Node.js 22.18+ 或 24+。运行服务前先完成构建。
 
 ```bash
 cd app
-npm install
-npm run dev       # 本地热更新开发预览
-npm run build     # TypeScript 校验 + 重新打包单文件离线 HTML 到 app/dist/index.html
+npm ci
+npm test
+npm run build
+npm start
 ```
 
-> 改完源码后，运行 `npm run build` 并把 `app/dist/index.html` 复制覆盖 `deliverables/郑州记忆油化厂3D数智商圈-可离线运行.html` 即可更新最终交付单文件。
+运行 `npm run dev` 可热更新三个入口，使用独立的 development 演示数据。运行 `npm run package:demo` 将重新构建并打包至 deliverables，要求系统已安装 zip。演示包不包含运行数据。
+
+前端入口在 `app/src/merchant` 与 `app/src/visitor`，共用目录 `app/src/market` 提供店铺、导览和实时订阅。服务在 `app/server`。原 12 点经营推演保留，新街景 21 家使用各自的门店样本参数。H5 的活动与核销台账不计入原 12 点推演。
+
+完成构建后可设置 CHROME_PATH 指向本地 Chrome，再执行 `node tests/two-clients.mjs` 和 `node tests/street-ui.mjs`。前者启动临时实例并销毁测试数据。商家单端的 `node tests/merchant-ui.mjs` 需要单独启动测试服务，默认端口 17529，会留下已下架的测试活动。
 
 ---
 

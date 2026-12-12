@@ -101,12 +101,15 @@ export function buildZhengzhouWall(
       (paintPositions.getY(i) + paintCenter.y) / 1.87,
     );
   }
-  paintGeometry.setAttribute('uv1', new THREE.Float32BufferAttribute(mortarUV, 2));
-  const mortar = materials.brick.normalMap?.clone();
-  if (mortar) mortar.channel = 1;
+  // Keep the brick relief on UV0 so the wall and the lettering share the
+  // same asynchronously loaded normal texture, even on the first aerial frame.
+  paintGeometry.setAttribute('uv1', paintGeometry.attributes.uv);
+  paintGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(mortarUV, 2));
+  const paintMap = wallPaintTexture();
+  paintMap.channel = 1;
   const paint = new THREE.Mesh(paintGeometry, new THREE.MeshStandardMaterial({
-    map: wallPaintTexture(),
-    normalMap: mortar,
+    map: paintMap,
+    normalMap: materials.brick.normalMap,
     normalScale: new THREE.Vector2(0.35, 0.35),
     transparent: true,
     alphaTest: 0.28,

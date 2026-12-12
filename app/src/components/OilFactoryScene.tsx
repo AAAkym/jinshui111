@@ -28,6 +28,7 @@ import {
   type SolidBoxObstacle,
   type SolidCircleObstacle,
 } from '../scene/buildOilFactoryWorld';
+import { locatePins, StreetPins } from './StreetPins';
 import { createBurgerMascot } from '../scene/createBurgerMascot';
 import { createOutdoorSky } from '../scene/outdoorSky';
 import {
@@ -46,6 +47,8 @@ export interface SceneLayers {
 }
 
 interface OilFactorySceneProps {
+  street: { shop: { id: string }; aerial: boolean } | null;
+  onShopClick: (id: string) => void;
   snapshot: SimulationSnapshot;
   /** Supports fractional hours like 17.0, 18.5 (18:30), 20.5 (20:30) for exact photographic lighting */
   displayHour: number;
@@ -281,6 +284,8 @@ interface CrowdAgent {
 }
 
 export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
+  street,
+  onShopClick,
   snapshot,
   displayHour,
   viewMode,
@@ -306,6 +311,11 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   const customModelGroupRef = useRef<THREE.Group | null>(null);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
 
+  const [pins, setPins] = useState<ReturnType<typeof locatePins>>([]);
+  const streetRef = useRef(street);
+  const shopClickRef = useRef(onShopClick);
+  streetRef.current = street;
+  shopClickRef.current = onShopClick;
   const snapshotRef = useRef(snapshot);
   const displayHourRef = useRef(displayHour);
   const viewModeRef = useRef(viewMode);
@@ -1159,6 +1169,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     };
     const onPointerUp = (e: PointerEvent) => {
       isLookDragging = false;
+      if (e.target !== renderer.domElement) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1166,6 +1177,9 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(world.clickableMeshes, false);
       if (hits.length > 0) {
+        const shopId = hits[0].object.userData?.marketId as string | undefined;
+        if (shopId && hits[0].distance < 32) shopClickRef.current(shopId);
+        if (streetRef.current) return;
         const sid = hits[0].object.userData?.storeId as string | undefined;
         if (sid) onSelectStore(sid);
       }
@@ -1174,12 +1188,54 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointermove', onRoamPointerMove);
 
+    const shopLight = new THREE.PointLight('#ffd298', 0, 11, 1.6);
+    scene.add(shopLight);
+    let framed: typeof street = null;
+    const frameStreet = () => {
+      framed = streetRef.current;
+      world.showShopPaving(!!framed);
+      const front = framed && !framed.aerial && world.marketFronts.get(framed.shop.id);
+      controls.enablePan = !front;
+      controls.minPolarAngle = front ? 1.08 : 0;
+      controls.maxPolarAngle = Math.PI * (front ? 0.535 : 0.485);
+      controls.minDistance = front ? 3.7 : 5;
+      controls.maxDistance = front ? 10.3 : 950;
+      controls.minAzimuthAngle = front ? front.yaw - 0.78 : -Infinity;
+      controls.maxAzimuthAngle = front ? front.yaw + 0.78 : Infinity;
+      camera.fov = 42;
+      shopLight.intensity = 0;
+      if (front) {
+        // A direct cut keeps the camera out of walls between non-adjacent buildings.
+        // Widen the lens on phones instead of backing into the opposite building.
+        cameraGoalRef.current.active = false;
+        shopLight.color.set(framed?.shop.id === 'aura' ? '#e0f4ff' : '#ffcf92');
+        shopLight.position.copy(front.object.localToWorld(new THREE.Vector3(0, 2.52, 2.86)));
+        shopLight.intensity = framed?.shop.id === 'aura' ? 6 : 9;
+        const distance = Math.min(9.8, 8.09 + (front.width - 6) * 0.41);
+        const shift = (front.width > 9 ? -1 : 1) * 0.205;
+        camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.max(0.483, 0.64 * front.width / (distance * camera.aspect))));
+        controls.target.copy(front.object.localToWorld(new THREE.Vector3(0, 2.19, 1.56)));
+        camera.position.copy(front.object.localToWorld(new THREE.Vector3(shift * distance, 2.56, 1.56 + distance)));
+      }
+      if (framed?.aerial) {
+        cameraGoalRef.current.active = false;
+        const distance = Math.max(198, 377 / camera.aspect);
+        camera.fov = 51;
+        controls.target.set(-5, 3, -22);
+        camera.position.copy(controls.target).add(new THREE.Vector3(0, distance * 0.865, distance * 0.5));
+        camera.lookAt(controls.target);
+        camera.updateMatrixWorld(true);
+      }
+      camera.updateProjectionMatrix();
+      if (framed?.aerial) setPins(locatePins(world.marketFronts, camera, container.clientWidth, container.clientHeight));
+    };
+
     const onResize = () => {
       if (!container) return;
       const w = container.clientWidth || 1280;
       const h = container.clientHeight || 760;
       camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      frameStreet();
       renderer.setSize(w, h);
       composer.setSize(w, h);
     };
@@ -1210,6 +1266,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       const isRoam = roamModeRef.current;
       const ps = playerStateRef.current;
 
+      if (framed !== streetRef.current) frameStreet();
       // 1) Street Roam Mode (Burger Mascot WASD / Auto-Walk) vs Bird's-Eye Camera
       if (isRoam) {
         const firstPersonView = firstPersonRef.current;
@@ -1356,7 +1413,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
           onNearStoreRef.current?.(nearestId);
         }
       } else {
-        controls.enabled = true;
+        controls.enabled = !framed?.aerial;
         playerMascot.root.visible = false;
         if (ps.wasRoam) {
           ps.wasRoam = false;
@@ -1389,42 +1446,45 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
             cameraGoalRef.current.active = false;
           }
         }
-        controls.update();
+        if (controls.enabled) controls.update();
       }
 
       // 2) Continuous Physical Sky, Sun, IBL & Bloom Lighting Interpolation
+      // The two storefront presets do not advance the simulation timeline.
       const lit = sampleLighting(curHour);
+      const daylight = framed ? 1 - lit.nightFactor : 0;
+      const blend = framed ? 0.7 : 0.08;
       const sky = outdoorSky.uniforms;
-      sky.top.value.lerp(lit.skyTop, 0.08);
-      sky.horizon.value.lerp(lit.fog, 0.08);
-      sky.sunColor.value.lerp(lit.sunGlow, 0.08);
-      sky.sunDir.value.lerp(lit.sunPos.clone().normalize(), 0.08);
-      sky.daylight.value = THREE.MathUtils.lerp(sky.daylight.value, 1 - lit.nightFactor, 0.08);
+      sky.top.value.lerp(lit.skyTop, blend);
+      sky.horizon.value.lerp(lit.fog, blend);
+      sky.sunColor.value.lerp(lit.sunGlow, blend);
+      sky.sunDir.value.lerp(lit.sunPos.clone().normalize(), blend);
+      sky.daylight.value = THREE.MathUtils.lerp(sky.daylight.value, 1 - lit.nightFactor, blend);
       outdoorSky.dome.position.copy(camera.position);
-      fog.color.lerp(lit.fog, 0.08);
+      fog.color.lerp(lit.fog, blend);
       // Move the haze beyond the park as the camera rises into the overview.
       const aerialFogOffset = Math.max(0, camera.position.y - 50) * 1.2;
-      fog.near = THREE.MathUtils.lerp(fog.near, 255 + aerialFogOffset, 0.08);
-      fog.far = THREE.MathUtils.lerp(fog.far, 240 + aerialFogOffset + 1 / lit.fogDensity, 0.08);
+      fog.near = THREE.MathUtils.lerp(fog.near, 255 + aerialFogOffset, framed?.aerial ? 1 : 0.08);
+      fog.far = THREE.MathUtils.lerp(fog.far, 240 + aerialFogOffset + 1 / lit.fogDensity, framed?.aerial ? 1 : 0.08);
 
-      sunLight.position.lerp(lit.sunPos.clone().multiplyScalar(5), 0.08);
-      sunLight.color.lerp(lit.sunColor, 0.08);
-      sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, lit.sunInt, 0.08);
+      sunLight.position.lerp(lit.sunPos.clone().multiplyScalar(5), blend);
+      sunLight.color.lerp(lit.sunColor, blend);
+      sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, lit.sunInt + daylight * 0.4, blend);
 
-      hemiLight.color.lerp(lit.hemiSky, 0.08);
-      hemiLight.groundColor.lerp(lit.hemiGround, 0.08);
-      fillLight.intensity = 0.26 - lit.nightFactor * 0.17;
-      hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, lit.hemiInt, 0.08);
+      hemiLight.color.lerp(lit.hemiSky, blend);
+      hemiLight.groundColor.lerp(lit.hemiGround, blend);
+      fillLight.intensity = 0.26 - lit.nightFactor * 0.17 + daylight * 0.63;
+      hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, lit.hemiInt + daylight * 0.74, blend);
 
       scene.environmentIntensity = THREE.MathUtils.lerp(
         scene.environmentIntensity,
-        0.48 - lit.nightFactor * 0.41,
-        0.08
+        0.48 - lit.nightFactor * 0.41 + daylight * 0.23,
+        blend
       );
       renderer.toneMappingExposure = THREE.MathUtils.lerp(
         renderer.toneMappingExposure,
-        lit.exposure,
-        0.08
+        lit.exposure + daylight * (framed?.aerial ? 0.26 : 0.13),
+        blend
       );
       bloomPass.strength = THREE.MathUtils.lerp(bloomPass.strength, lit.bloomStrength, 0.08);
 
@@ -1498,7 +1558,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         const congRing = world.storeCongestionRings[sc.store.id];
         const qBar = world.storeQueueBars[sc.store.id];
         if (congRing && qBar) {
-          if (!isRoam && m.queueCount >= 8) {
+          if (!streetRef.current && !isRoam && m.queueCount >= 8) {
             const cMat = congRing.material as THREE.MeshBasicMaterial;
             cMat.color.setHex(m.status === 'overloaded' ? 0xef4444 : 0xf59e0b);
             const pulse = (elapsed * 1.4) % 1;
@@ -1644,7 +1704,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
       // 8) Project Sleek Restrained Store Labels (~15fps)
       labelTick++;
-      if (labelTick % 4 === 0) {
+      if (!framed && labelTick % 4 === 0) {
         const w = renderer.domElement.clientWidth;
         const h = renderer.domElement.clientHeight;
         const nextLabels: ProjectedLabel[] = [];
@@ -1697,9 +1757,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden">
+      {street?.aerial && <StreetPins pins={pins} select={onShopClick} />}
       {/* Sleek Restrained Store Badges (keep 3D architecture center-stage!) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {labels.map((lb) => {
+        {!street && labels.map((lb) => {
           if (!lb.visible) return null;
           const isSelected = selectedStoreId === lb.id;
           const dotColor =

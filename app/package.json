@@ -5,15 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "build": "tsc --noEmit && vite build && npm run build:h5",
+    "preview": "vite preview",
+    "build:h5": "vite build --config vite.market.ts",
+    "start": "node server/serve.mjs",
+    "test": "node --test tests/market.test.mjs",
+    "package:demo": "npm run build && node server/bundle.mjs",
+    "test:browser": "node tests/two-clients.mjs && node tests/street-ui.mjs"
   },
   "dependencies": {
     "echarts": "^5.6.0",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "three": "^0.172.0"
+    "three": "^0.172.0",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",
@@ -21,6 +27,8 @@
     "@types/react-dom": "^19.0.4",
     "@types/three": "^0.172.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.12",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
     "vite": "^6.2.0",

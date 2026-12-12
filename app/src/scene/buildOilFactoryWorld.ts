@@ -4,7 +4,7 @@ import { PARK_ENTRANCES, STORES, STREET_EDGES, STREET_WAYPOINTS, type ParkEntran
 import { PARK_DISTRICTS } from '../data/parkPlanning';
 import { addBrickWalkway, addStreetShop, buildFactoryExterior, buildParkEntrance } from './streetArchitecture';
 import { buildStreetFixtures } from './streetFixtures';
-import { CHIMNEY_POSITION, FACTORY_ROOFS, PARK_OUTLINES, PUBLIC_PLAZAS, RAIL_CENTERLINE, SITE_STREETS, sitePosition, type SitePoint } from '../data/parkSite';
+import { CHIMNEY_POSITION, PARK_OUTLINES, PUBLIC_PLAZAS, RAIL_CENTERLINE, SITE_STREETS, sitePosition, type SitePoint } from '../data/parkSite';
 import {
   createContactAOTexture,
   createCorrugatedRoofPBR,
@@ -16,6 +16,7 @@ import {
   createWoodPlanksPBR,
 } from './textures';
 import { brickBox, loadSiteSurfaces, planarUV, scaleUV, weatherPaving } from './siteSurfaces';
+import { placeMarketShops, streetRoofs, type MarketFront } from './marketPlacement';
 import { buildZhengzhouWall } from './zhengzhouWall';
 
 export interface SolidBoxObstacle {
@@ -32,6 +33,8 @@ export interface SolidCircleObstacle {
 }
 
 export interface BuiltWorldHandles {
+  marketFronts: Map<string, MarketFront>;
+  showShopPaving: (show: boolean) => void;
   clickableMeshes: THREE.Object3D[];
   storeWindowMats: Record<string, THREE.MeshStandardMaterial>;
   storeHighlightRings: Record<string, THREE.Mesh>;
@@ -395,6 +398,16 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   const siteRoadMat = matAsphaltRoad.clone();
   const pathMat = surfaces.paving.clone();
   pathMat.color.set('#a6aaac');
+  // The frontages get a continuous warm-grey forecourt and lightly tinted walkways.
+  // Preserve the original simulation palette when leaving the storefront view.
+  const shopPaving: [THREE.MeshStandardMaterial, string][] = [
+    [pavement.core, '#e1e0da'], [pavement.miyou, '#dcddd5'], [pavement.miden, '#e3dcd4'],
+    [plazaMat, '#e1e0da'], [pathMat, '#f2eee2'], [matBrickWalk, '#efdfcd'],
+  ];
+  const original = shopPaving.map(([m]) => m.color.clone());
+  function showShopPaving(show: boolean) {
+    shopPaving.forEach(([material, tint], index) => material.color.set(show ? tint : original[index]));
+  }
   // Paint coplanar ground overlays in order before rendering the above-ground objects.
   for (const material of [...Object.values(pavement), plazaMat, siteRoadMat, pathMat, matBrickWalk]) {
     material.depthWrite = false;
@@ -492,8 +505,11 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     scene.add(building);
   }
 
-  for (const [index, [east, south, width, depth, height, angle = 0]] of FACTORY_ROOFS.entries()) {
+  const halls: THREE.Group[] = [];
+  const roadMarket = new THREE.Group();
+  for (const [index, [east, south, width, depth, height, angle = 0]] of streetRoofs.entries()) {
     const building = new THREE.Group();
+    halls.push(building);
     building.position.set(...sitePosition([east, south]));
     building.rotation.y = -angle;
     const district = east > 744 && south > 440 ? 'miden' : south < 465 ? 'miyou' : 'core';
@@ -1039,6 +1055,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
         group.add(tank);
       }
     } else if (store.style === 'road_market') {
+      group.add(roadMarket);
       const asphalt = addBrickWalkway(group, [0, 0.122, 0], 0, sw, sd, matAsphaltRoad);
       registerClick(asphalt);
       for (const [i, x] of [-8.5, 0, 8.5].entries()) {
@@ -1047,9 +1064,9 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
         booth.castShadow = booth.receiveShadow = true;
         group.add(booth);
         registerClick(booth);
-        addStreetShop(group, {
+        if (i !== 1) addStreetShop(group, {
           at: [x, 0, -2.766], width: 5.28, height: 2.6, tone: ['#51433a', '#454b44', '#535555'][i],
-          name: i === 1 ? '追风公路市集' : undefined, openCounter: true,
+          openCounter: true,
         }, frontageMaterials);
         solidFootprint(x, -4.15, 5.75, 3.42);
       }
@@ -1452,8 +1469,10 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     storeLabelAnchors[store.id] = new THREE.Vector3(sx + ox, sh + 2.2 + oy, sz + oz);
   }
 
+  const marketFronts = placeMarketShops(halls, roadMarket, obstacleBoxes, clickableMeshes);
+
   const treeCoords: SitePoint[] = [
-    [313, 606], [318, 576], [318, 547], [329, 676], [420, 671], [466, 663],
+    [313, 606], [318, 576], [318, 547], [329, 676], [413, 677], [471, 702],
     [548, 626], [563, 617], [585, 618], [628, 614], [656, 610], [668, 606],
     [719, 594], [702, 582], [592, 780], [641, 785],
     [435, 460], [450, 440], [478, 437], [695, 472], [757, 657], [835, 655],
@@ -1463,6 +1482,10 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     const access = waypoints.get(store.waypointId);
     if (access) pedestrianSegments.push([access, store.entrancePos]);
   }
+  // Keep the open sightline from each entrance to its street-side camera.
+  const frontClearances = [...marketFronts.values()].map(({ width, object }) =>
+    new THREE.Box3(new THREE.Vector3(-width / 2 - 0.5, 0, 0), new THREE.Vector3(width / 2 + 0.5, 6, 12.8))
+      .applyMatrix4(object.matrixWorld));
   const vegetationBands: [SitePoint, SitePoint, number][] = [
     [[249, 510], [337, 516], 6], [[522, 552], [524, 624], 6],
     [[547, 591], [707, 604], 14], [[500, 685], [589, 753], 10],
@@ -1481,6 +1504,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
         THREE.MathUtils.lerp(south, endSouth, t) + Math.cos(i * 2.3 + band) * 9,
       ];
       const [x, , z] = sitePosition(point);
+      if (frontClearances.some(b => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z)) continue;
       if (band === 10 && Math.abs((x - railStart[0]) * railDz - (z - railStart[2]) * railDx) / railLength < 13) continue;
       if (obstacleBoxes.some((box) => Math.abs(x - box.cx) < box.hw + 2.2 && Math.abs(z - box.cz) < box.hd + 2.2)) continue;
       if (obstacleCircles.some((circle) => Math.hypot(x - circle.cx, z - circle.cz) < circle.r + 2.2)) continue;
@@ -1528,7 +1552,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
 
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#ffe49e' });
   const lampPositions: SitePoint[] = [
-    [321, 678], [375, 671], [429, 657], [482, 660], [548, 646], [594, 641],
+    [321, 678], [375, 671], [412, 659], [513, 653], [548, 646], [594, 641],
     [659, 636], [711, 634], [605, 788], [553, 729], [787, 648], [447, 486],
   ];
   for (const point of lampPositions) {
@@ -1550,6 +1574,8 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   }
 
   return {
+    marketFronts,
+    showShopPaving,
     clickableMeshes,
     storeWindowMats,
     storeHighlightRings,

@@ -53,6 +53,8 @@ import {
   type CameraPreset,
   type SceneLayers,
 } from './components/OilFactoryScene';
+import { StreetEntry, StreetWalk, streetFromHash } from './components/StreetWalk';
+import { shops, type Shop } from './market/catalog';
 import { ComparisonCharts } from './components/ComparisonCharts';
 import { PointDiagnosisPanel } from './components/PointDiagnosisPanel';
 import { ShopInteriorModal } from './components/ShopInteriorModal';
@@ -131,6 +133,12 @@ export function App() {
     seq: number;
   } | null>(null);
 
+  const [streetHour, setStreetHour] = useState(14);
+  const [street, setStreet] = useState(() => {
+    const shop = streetFromHash();
+    return shop && { shop, aerial: location.hash === '#street/all' };
+  });
+
   // Selection, Search & 3D Route Navigation
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
@@ -198,6 +206,26 @@ export function App() {
       setSelectedStoreId(null);
     }
   }, []);
+
+  const chooseShop = useCallback((shop: Shop | null, aerial = false) => {
+    setStreet(shop && { shop, aerial });
+    setDroneCruise(false);
+    setIsPlaying(false);
+    setSelectedStoreId(null);
+    setActiveRoute(null);
+    setInteriorStoreId(null);
+    setShowMethodModal(false);
+    if (roamMode) toggleRoamMode(false);
+    if (!shop) setCameraPresetReq(prev => ({ preset: 'overview', seq: (prev?.seq ?? 0) + 1 }));
+    const url = new URL(location.href);
+    url.hash = shop ? 'street/' + (aerial ? 'all' : shop.id) : '';
+    if (url.href !== location.href) history.replaceState(null, '', url.href);
+  }, [roamMode, toggleRoamMode]);
+  useEffect(() => {
+    const followHash = () => chooseShop(streetFromHash(), location.hash === '#street/all');
+    window.addEventListener('hashchange', followHash);
+    return () => window.removeEventListener('hashchange', followHash);
+  }, [chooseShop]);
 
   // Global keyboard shortcuts: [V] toggle 1st/3rd person in roam mode, [E] enter nearest/selected shop
   useEffect(() => {
@@ -429,12 +457,14 @@ export function App() {
       <div className="absolute inset-0">
         <OilFactoryScene
           snapshot={snapshot}
-          displayHour={displayHour}
+          street={street}
+          onShopClick={id => chooseShop(shops.find(shop => shop.id === id) ?? null)}
+          displayHour={street ? streetHour : displayHour}
           viewMode={viewMode}
           selectedStoreId={selectedStoreId}
           onSelectStore={handleSelectStore}
           activeRoute={activeRoute}
-          layers={layers}
+          layers={street ? { crowd: false, heatmap: false, interventions: false, labels: false } : layers}
           droneCruise={droneCruise}
           onCancelDroneCruise={handleCancelDroneCruise}
           cameraPresetRequest={cameraPresetReq}
@@ -458,6 +488,11 @@ export function App() {
         />
       </div>
 
+      {street && <StreetWalk shop={street.shop} aerial={street.aerial} choose={chooseShop} hour={streetHour} setHour={setStreetHour} />}
+      <div className={street ? 'invisible' : ''} inert={!!street}>
+      {!roamMode && <div className="absolute top-28 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-950 md:hidden">
+        <StreetEntry choose={chooseShop} />
+      </div>}
       {/* ==================== TOP HEADER BAR ==================== */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-b from-slate-950/95 via-slate-950/75 to-transparent px-4 py-2.5">
         {/* Title & Compliance Pill */}
@@ -539,7 +574,7 @@ export function App() {
           <div className="hidden items-center gap-0.5 rounded-lg border border-slate-700/70 bg-slate-900/85 p-1 backdrop-blur-md xl:flex">
             <select
               aria-label="观察机位"
-              className="rounded bg-slate-900 px-1 py-1 text-[11px] text-slate-200 2xl:hidden"
+              className="rounded bg-slate-900 px-1 py-1 text-[11px] text-slate-200 min-[1800px]:hidden"
               value=""
               onChange={(event) => triggerCameraPreset(event.target.value as CameraPreset)}
             >
@@ -551,7 +586,7 @@ export function App() {
                 key={preset}
                 type="button"
                 onClick={() => triggerCameraPreset(preset)}
-                className="hidden rounded px-1.5 py-1 text-[11px] text-slate-300 transition hover:bg-slate-700/80 hover:text-white 2xl:inline-block"
+                className="hidden rounded px-1.5 py-1 text-[11px] text-slate-300 transition hover:bg-slate-700/80 hover:text-white min-[1800px]:inline-block"
               >
                 {label}
               </button>
@@ -935,6 +970,7 @@ export function App() {
         ) : (
           /* Store Search & Directory Tab */
           <div className="flex flex-1 flex-col overflow-hidden p-2.5">
+            <div className="hidden flex-col md:flex"><StreetEntry choose={chooseShop} /></div>
             <div className="mb-2 space-y-1.5 rounded-lg border border-slate-700/80 bg-slate-900/75 p-2">
               <div className="grid grid-cols-3 gap-1" role="group" aria-label="园区游线">
                 {PARK_TOURS.map((tour) => (
@@ -1809,6 +1845,7 @@ export function App() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
