@@ -189,7 +189,6 @@ export const ComparisonCharts: React.FC<ComparisonChartsProps> = ({ snapshot }) 
           <span className="text-[11px] font-semibold text-slate-200">
             分时段冷区有效进店转化率（10:00–23:00）
           </span>
-          <span className="text-[10px] text-emerald-400">夜间增益显著</span>
         </div>
         <div ref={hourlyRef} className="h-36 w-full" />
       </div>
@@ -197,7 +196,7 @@ export const ComparisonCharts: React.FC<ComparisonChartsProps> = ({ snapshot }) 
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/70 p-2.5">
         <div className="mb-1 flex items-center justify-between">
           <span className="text-[11px] font-semibold text-slate-200">
-            6家背街冷区主理人店铺日均预估营收对比
+            背街经营样本日营收对比
           </span>
           <span className="text-[10px] text-sky-400">模拟测算</span>
         </div>

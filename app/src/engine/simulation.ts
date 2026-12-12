@@ -2,10 +2,13 @@ import {
   HOURS,
   STORES,
   STORE_MAP,
+  PARK_ENTRANCES,
   STREET_EDGES,
   STREET_WAYPOINTS,
+  type ParkEntrance,
   type StoreNode,
 } from '../data/oilFactoryData';
+import { CORE_PARK_DAILY_REFERENCE, type ParkTour, type TrafficProfile } from '../data/parkPlanning';
 
 export type PopupAnchorMode = 'none' | 'tanks' | 'north' | 'both';
 
@@ -99,6 +102,7 @@ export interface ParkKPIs {
 
 export interface SimulationSnapshot {
   hour: number;
+  trafficProfile: TrafficProfile;
   params: SimParams;
   baselineKPIs: ParkKPIs;
   simulatedKPIs: ParkKPIs;
@@ -115,6 +119,7 @@ export interface RouteResult {
   distanceMeters: number;
   walkMinutes: number;
   steps: string[];
+  tour?: ParkTour;
 }
 
 function clamp(v: number, min: number, max: number) {
@@ -130,13 +135,14 @@ function concave(pct: number): number {
 function evaluateStoreHour(
   store: StoreNode,
   hourIdx: number,
-  params: SimParams
+  params: SimParams,
+  trafficMultiplier: number,
 ): StoreHourlyMetrics {
   const hour = HOURS[hourIdx];
   const isNight = hour >= 18;
   const isPeak = hour >= 18 && hour <= 22;
   const effectiveOpenTo =
-    store.delaySensitive && params.nightExtension ? Math.max(store.openTo, 23) : store.openTo;
+    store.delaySensitive && params.nightExtension ? Math.max(store.openTo, 22.5) : store.openTo;
   const isOpen = hour >= store.openFrom && hour <= effectiveOpenTo;
 
   const wEff = concave(params.neonWayfinding);
@@ -152,7 +158,7 @@ function evaluateStoreHour(
     popupBoost = store.popupZone === 'north' ? 0.32 : store.popupZone === 'tanks' ? 0.1 : 0.02;
   }
 
-  const basePass = store.baselinePassersby[hourIdx];
+  const basePass = store.baselinePassersby[hourIdx] * trafficMultiplier;
   let passersby = basePass;
   let entryRate = store.baseEntryRate;
 
@@ -203,7 +209,7 @@ function evaluateStoreHour(
 
   const rawDemandEntries = Math.round(passersby * entryRate);
 
-  // Calibrated realistic queue & wait mechanics (peak wait ~34-44m baseline -> ~14-20m simulated)
+  // Commercial demand uses simulated service capacity. Public exhibits use visit counts.
   let queueCount = 0;
   let waitMins = 0;
   let queueDropRate = 0;
@@ -214,6 +220,8 @@ function evaluateStoreHour(
     queueCount = 0;
     waitMins = 0;
     queueDropRate = 0;
+  } else if (store.isLandmark) {
+    realizedEntries = Math.min(rawDemandEntries, store.capacity);
   } else if (rawDemandEntries > store.capacity * 0.85) {
     const overflow = rawDemandEntries - store.capacity * 0.85;
     const diversionRelief = store.queueSpilloverSource
@@ -286,7 +294,7 @@ function computeKPIs(
   baselineDailyTotalRev?: number
 ): ParkKPIs {
   const coldStores = STORES.filter((s) => s.zone === 'cold');
-  const hotStores = STORES.filter((s) => s.zone === 'hotspot');
+  const hotStores = STORES.filter((s) => s.zone === 'hotspot' && !s.isLandmark);
 
   let coldPassTotal = 0;
   let coldEntryTotal = 0;
@@ -368,15 +376,16 @@ function computeKPIs(
   };
 }
 
-export function runSimulation(hour: number, params: SimParams): SimulationSnapshot {
+export function runSimulation(hour: number, params: SimParams, trafficProfile: TrafficProfile = 'regular'): SimulationSnapshot {
   const hourIdx = clamp(Math.round(hour) - HOURS[0], 0, HOURS.length - 1);
+  const trafficMultiplier = CORE_PARK_DAILY_REFERENCE[trafficProfile] / CORE_PARK_DAILY_REFERENCE.regular;
 
   const baselineHourly: Record<string, StoreHourlyMetrics[]> = {};
   const simulatedHourly: Record<string, StoreHourlyMetrics[]> = {};
 
   for (const store of STORES) {
-    baselineHourly[store.id] = HOURS.map((_, i) => evaluateStoreHour(store, i, BASELINE_PARAMS));
-    simulatedHourly[store.id] = HOURS.map((_, i) => evaluateStoreHour(store, i, params));
+    baselineHourly[store.id] = HOURS.map((_, i) => evaluateStoreHour(store, i, BASELINE_PARAMS, trafficMultiplier));
+    simulatedHourly[store.id] = HOURS.map((_, i) => evaluateStoreHour(store, i, params, trafficMultiplier));
   }
 
   const baselineKPIs = computeKPIs(BASELINE_PARAMS, baselineHourly, hourIdx);
@@ -410,9 +419,10 @@ export function runSimulation(hour: number, params: SimParams): SimulationSnapsh
     let sCold = 0;
     let bColdPass = 0;
     let sColdPass = 0;
-    let bDropSum = 0;
-    let sDropSum = 0;
-    let hotCount = 0;
+    let bQueueTotal = 0;
+    let sQueueTotal = 0;
+    let bLostTotal = 0;
+    let sLostTotal = 0;
 
     for (const store of STORES) {
       const bm = baselineHourly[store.id][idx];
@@ -425,9 +435,12 @@ export function runSimulation(hour: number, params: SimParams): SimulationSnapsh
       } else if (store.zone === 'hotspot') {
         bHot += bm.entries;
         sHot += sm.entries;
-        bDropSum += bm.queueDropRate * 100;
-        sDropSum += sm.queueDropRate * 100;
-        hotCount++;
+        if (!store.isLandmark) {
+          bQueueTotal += bm.queueCount;
+          sQueueTotal += sm.queueCount;
+          bLostTotal += bm.queueCount * bm.queueDropRate;
+          sLostTotal += sm.queueCount * sm.queueDropRate;
+        }
       }
     }
 
@@ -440,13 +453,14 @@ export function runSimulation(hour: number, params: SimParams): SimulationSnapsh
       simulatedColdEntries: sCold,
       baselineColdRate: bColdPass > 0 ? Number(((bCold / bColdPass) * 100).toFixed(1)) : 0,
       simulatedColdRate: sColdPass > 0 ? Number(((sCold / sColdPass) * 100).toFixed(1)) : 0,
-      baselineQueueDrop: hotCount > 0 ? Number((bDropSum / hotCount).toFixed(1)) : 0,
-      simulatedQueueDrop: hotCount > 0 ? Number((sDropSum / hotCount).toFixed(1)) : 0,
+      baselineQueueDrop: bQueueTotal > 0 ? Number(((bLostTotal / bQueueTotal) * 100).toFixed(1)) : 0,
+      simulatedQueueDrop: sQueueTotal > 0 ? Number(((sLostTotal / sQueueTotal) * 100).toFixed(1)) : 0,
     };
   });
 
   return {
     hour: HOURS[hourIdx],
+    trafficProfile,
     params,
     baselineKPIs,
     simulatedKPIs,
@@ -455,17 +469,35 @@ export function runSimulation(hour: number, params: SimParams): SimulationSnapsh
   };
 }
 
-/**
- * Dijkstra shortest path navigation on the park's walkable street & alley network.
- * fromId can be 'GATE' (南大门) or any store ID ('S01'..'S12').
- */
-export function findParkRoute(fromId: string, toStoreId: string): RouteResult | null {
-  const toStore = STORE_MAP[toStoreId];
-  if (!toStore) return null;
+function resolveRouteStop(id: string) {
+  const entrance = PARK_ENTRANCES[id as ParkEntrance];
+  if (entrance?.waypointId) return { ...entrance, position: null };
+  const waypoint = STREET_WAYPOINTS.find((point) => point.id === id);
+  if (waypoint) return { waypointId: waypoint.id, label: waypoint.label, position: null };
+  const store = STORE_MAP[id];
+  return store?.waypointId
+    ? { waypointId: store.waypointId, label: store.shortName, position: store.entrancePos }
+    : null;
+}
 
+function routeDistance(points: RouteResult['points']) {
+  let totalMeters = 0;
+  for (let i = 1; i < points.length; i++) {
+    totalMeters += Math.hypot(points[i][0] - points[i - 1][0], points[i][2] - points[i - 1][2]);
+  }
+  const distanceMeters = Math.round(totalMeters);
+  return { distanceMeters, walkMinutes: Number((distanceMeters / 68).toFixed(1)) };
+}
+
+/** Dijkstra on the schematic walking network between any two entrances or destinations. */
+export function findParkRoute(fromId: string, toId: string): RouteResult | null {
+  const from = resolveRouteStop(fromId);
+  const to = resolveRouteStop(toId);
+  if (!from || !to) return null;
   const wpMap = Object.fromEntries(STREET_WAYPOINTS.map((w) => [w.id, w]));
-  const startWpId = fromId === 'GATE' ? 'W_GATE' : STORE_MAP[fromId]?.waypointId ?? 'W_GATE';
-  const endWpId = toStore.waypointId;
+  const startWpId = from.waypointId;
+  const endWpId = to.waypointId;
+  if (!wpMap[startWpId] || !wpMap[endWpId]) return null;
 
   const adj: Record<string, { to: string; dist: number }[]> = {};
   for (const w of STREET_WAYPOINTS) adj[w.id] = [];
@@ -512,6 +544,7 @@ export function findParkRoute(fromId: string, toStoreId: string): RouteResult | 
     }
   }
 
+  if (!Number.isFinite(dist[endWpId])) return null;
   const pathIds: string[] = [];
   let trace: string | null = endWpId;
   while (trace) {
@@ -520,34 +553,47 @@ export function findParkRoute(fromId: string, toStoreId: string): RouteResult | 
   }
 
   const points: [number, number, number][] = [];
-  const fromStore = fromId !== 'GATE' ? STORE_MAP[fromId] : null;
-  if (fromStore) {
-    points.push([fromStore.entrancePos[0], 0.45, fromStore.entrancePos[2]]);
+  if (from.position) {
+    points.push([from.position[0], 0.45, from.position[2]]);
   }
   for (const id of pathIds) {
     const p = wpMap[id].pos;
     points.push([p[0], 0.45, p[2]]);
   }
-  points.push([toStore.entrancePos[0], 0.45, toStore.entrancePos[2]]);
-
-  let totalMeters = 0;
-  for (let i = 1; i < points.length; i++) {
-    totalMeters += Math.hypot(points[i][0] - points[i - 1][0], points[i][2] - points[i - 1][2]) * 2.2;
+  if (to.position) {
+    points.push([to.position[0], 0.45, to.position[2]]);
   }
-  const distanceMeters = Math.max(18, Math.round(totalMeters));
-  const walkMinutes = Math.max(1, Number((distanceMeters / 68).toFixed(1)));
 
   const steps = pathIds.map((id, idx) => `${idx + 1}. 经 ${wpMap[id].label}`);
-  steps.push(`${pathIds.length + 1}. 抵达 ${toStore.name}`);
+  if (to.position) steps.push(String(pathIds.length + 1) + '. 抵达 ' + to.label);
 
   return {
     fromId,
-    toId: toStoreId,
-    fromLabel: fromStore ? fromStore.shortName : '南大门入口',
-    toLabel: toStore.shortName,
+    toId,
+    fromLabel: from.label,
+    toLabel: to.label,
     points,
-    distanceMeters,
-    walkMinutes,
+    ...routeDistance(points),
     steps,
+  };
+}
+
+export function findParkTour(tour: ParkTour): RouteResult | null {
+  const stops = [tour.start, ...tour.stops, tour.end];
+  const points: RouteResult['points'] = [];
+  for (let i = 1; i < stops.length; i++) {
+    const leg = findParkRoute(stops[i - 1], stops[i]);
+    if (!leg) return null;
+    points.push(...(i === 1 ? leg.points : leg.points.slice(1)));
+  }
+  return {
+    tour,
+    fromId: tour.start,
+    toId: tour.end,
+    fromLabel: PARK_ENTRANCES[tour.start].label,
+    toLabel: PARK_ENTRANCES[tour.end].label,
+    points,
+    ...routeDistance(points),
+    steps: stops.map((stop) => resolveRouteStop(stop)?.label ?? stop),
   };
 }

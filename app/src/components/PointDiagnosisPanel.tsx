@@ -4,12 +4,14 @@ import { queryAIAdvisor, type ExternalLLMConfig } from '../engine/aiAdvisor';
 import { downloadPointDiagnosis } from '../engine/exportPointDiagnosis';
 import { diagnosePoint, POINT_REPORT_SCOPE, pointAdvisorBrief, type PointDiagnosis } from '../engine/pointAdvisor';
 import { BASELINE_PARAMS, runSimulation, type StoreComparison } from '../engine/simulation';
+import type { TrafficProfile } from '../data/parkPlanning';
 
 interface Props {
   comparison: StoreComparison;
   viewMode: 'baseline' | 'simulated';
+  trafficProfile: TrafficProfile;
   llmConfig: ExternalLLMConfig;
-  onEnter: () => void;
+  onEnter?: () => void;
 }
 
 interface ModelRequest {
@@ -18,7 +20,7 @@ interface ModelRequest {
   text?: string;
 }
 
-export function PointDiagnosisPanel({ comparison, viewMode, llmConfig, onEnter }: Props) {
+export function PointDiagnosisPanel({ comparison, viewMode, trafficProfile, llmConfig, onEnter }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [modelRequest, setModelRequest] = useState<ModelRequest>();
   const requestRef = useRef<AbortController | null>(null);
@@ -27,7 +29,7 @@ export function PointDiagnosisPanel({ comparison, viewMode, llmConfig, onEnter }
   const report = useMemo(() => diagnosePoint(store, visibleMetrics.hour, {
     metrics: visibleMetrics,
     label: viewMode === 'baseline' ? '当前基准' : '当前推演',
-  }), [store, visibleMetrics, viewMode]);
+  }, trafficProfile), [store, visibleMetrics, viewMode, trafficProfile]);
 
   useEffect(() => () => requestRef.current?.abort(), [report, llmConfig]);
 
@@ -44,7 +46,7 @@ export function PointDiagnosisPanel({ comparison, viewMode, llmConfig, onEnter }
     setModelRequest({ report: currentReport, status: 'loading' });
     const result = await queryAIAdvisor(
       pointAdvisorBrief(currentReport),
-      runSimulation(currentReport.hour, BASELINE_PARAMS),
+      runSimulation(currentReport.hour, BASELINE_PARAMS, trafficProfile),
       llmConfig,
       AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
     );
@@ -68,14 +70,14 @@ export function PointDiagnosisPanel({ comparison, viewMode, llmConfig, onEnter }
           </div>
           <h2 className="mt-0.5 text-sm font-bold text-white">{store.code} · {store.name}</h2>
         </div>
-        <button
+        {onEnter && <button
           type="button"
           onClick={onEnter}
-          title="推门进店体验 [E]"
+          title={store.isLandmark ? '参观 [E]' : '推门进店体验 [E]'}
           className="flex shrink-0 items-center gap-1 rounded-md border border-amber-500/45 px-2 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
         >
-          <DoorOpen aria-hidden="true" className="size-3.5" /> 进店 [E]
-        </button>
+          <DoorOpen aria-hidden="true" className="size-3.5" /> {store.isLandmark ? '参观' : '进店'} [E]
+        </button>}
       </div>
       <div className="px-3 pt-1 sm:px-4">
         <p className="text-[11px] text-cyan-100">{report.summary}</p>

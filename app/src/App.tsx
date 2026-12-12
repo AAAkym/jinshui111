@@ -29,12 +29,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { STORE_MAP, type StoreZone } from './data/oilFactoryData';
+import { PARK_ENTRANCES, STORE_MAP, type ParkEntrance, type StoreZone } from './data/oilFactoryData';
+import { PARK_DISTRICTS, PARK_TOURS, TRAFFIC_PROFILE_LABELS, type TrafficProfile } from './data/parkPlanning';
 import { POINT_OPERATIONS } from './data/pointOperations';
 import {
   BASELINE_PARAMS,
   RECOMMENDED_PARAMS,
   findParkRoute,
+  findParkTour,
   runSimulation,
   type PopupAnchorMode,
   type RouteResult,
@@ -61,7 +63,9 @@ interface SimulatedTicket {
   sourceStoreId: QueueSource;
   sourceStoreName: string;
   waitMins: number;
-  peakExample: boolean;
+  requiredMins: number;
+  exampleHour?: number;
+  returned: boolean;
   partnerStoreId: string;
   partnerStoreName: string;
   distanceMeters: number;
@@ -74,8 +78,19 @@ interface QueueSession {
   redeemedCount: number;
 }
 
+const CAMERA_OPTIONS: [CameraPreset, string][] = [
+  ['overview', '全景'],
+  ['factory', '核心园近景'],
+  ['wall', '郑州打卡墙'],
+  ['silos', '音乐市集'],
+  ['tanks', '储皂罐'],
+  ['chimney', '红砖烟囱'],
+  ['west_alley', '咖啡街'],
+  ['miyou', '蜜油里门头'],
+];
+
 export function App() {
-  // Time & View Mode (Default 17:00 Golden Hour — ultra-realistic sunlit red brick, long chimney shadow & 5 silos!)
+  // Time and view mode
   const [displayHour, setDisplayHour] = useState<number>(17.0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [droneCruise, setDroneCruise] = useState<boolean>(false);
@@ -98,13 +113,14 @@ export function App() {
 
   // What-if Simulation Parameters (initialized to a clear demonstrated intervention state)
   const [params, setParams] = useState<SimParams>(RECOMMENDED_PARAMS);
+  const [trafficProfile, setTrafficProfile] = useState<TrafficProfile>('regular');
 
   // Scene Layers & Camera Requests
   const [layers, setLayers] = useState<SceneLayers>({
-    heatmap: true,
+    heatmap: false,
     crowd: true,
     labels: true,
-    interventions: true,
+    interventions: false,
   });
   const [cameraPresetReq, setCameraPresetReq] = useState<{
     preset: CameraPreset;
@@ -123,11 +139,13 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [zoneFilter, setZoneFilter] = useState<'all' | StoreZone>('all');
   const [activeRoute, setActiveRoute] = useState<RouteResult | null>(null);
+  const [routeEntrance, setRouteEntrance] = useState<ParkEntrance>('GATE');
   const [queueSession, setQueueSession] = useState<QueueSession>({ ticket: null, sequence: 48, redeemedCount: 0 });
+  const [queueNotice, setQueueNotice] = useState<{ sourceId: QueueSource; message: string } | null>(null);
   const { ticket: simulatedTicket, redeemedCount: liveRedemptionCount } = queueSession;
 
   // Left & Right Panel Tabs
-  const [leftTab, setLeftTab] = useState<'stores' | 'whatif'>('whatif');
+  const [leftTab, setLeftTab] = useState<'stores' | 'whatif'>('stores');
   const [rightTab, setRightTab] = useState<'kpi' | 'ai'>('kpi');
 
   // AI Advisor State
@@ -163,27 +181,22 @@ export function App() {
   const [nearStoreId, setNearStoreId] = useState<string | null>(null);
   const [interiorStoreId, setInteriorStoreId] = useState<string | null>(null);
   const [autoWalkReq, setAutoWalkReq] = useState<{ seq: number } | null>(null);
+  const [entranceWalkReq, setEntranceWalkReq] = useState<{ entrance: ParkEntrance; seq: number } | null>(null);
   const [teleportStoreReq, setTeleportStoreReq] = useState<{
     storeId: string;
     seq: number;
   } | null>(null);
   const storeTicket = simulatedTicket?.partnerStoreId === interiorStoreId ? simulatedTicket : null;
 
-  const toggleRoamMode = useCallback((nextRoam?: boolean) => {
-    setRoamMode((prev) => {
-      const target = nextRoam !== undefined ? nextRoam : !prev;
-      if (target) {
-        setDroneCruise(false);
-        setLeftOpen(false);
-        setRightOpen(false);
-        setSelectedStoreId(null);
-      } else {
-        setLeftOpen(true);
-        setRightOpen(true);
-        setFirstPerson(false);
-      }
-      return target;
-    });
+  const toggleRoamMode = useCallback((nextRoam: boolean) => {
+    setRoamMode(nextRoam);
+    setLeftOpen(!nextRoam);
+    setRightOpen(!nextRoam);
+    setFirstPerson(nextRoam);
+    if (nextRoam) {
+      setDroneCruise(false);
+      setSelectedStoreId(null);
+    }
   }, []);
 
   // Global keyboard shortcuts: [V] toggle 1st/3rd person in roam mode, [E] enter nearest/selected shop
@@ -196,7 +209,7 @@ export function App() {
         setFirstPerson((fp) => !fp);
       } else if (e.code === 'KeyE') {
         const targetStore = nearStoreId ?? selectedStoreId;
-        if (targetStore) {
+        if (targetStore && STORE_MAP[targetStore] && !STORE_MAP[targetStore].isOutdoor) {
           setInteriorStoreId(targetStore);
         }
       }
@@ -215,11 +228,11 @@ export function App() {
   }, []);
 
   // Run live deterministic simulation snapshot
-  const snapshot = useMemo(() => runSimulation(hour, params), [hour, params]);
+  const snapshot = useMemo(() => runSimulation(hour, params, trafficProfile), [hour, params, trafficProfile]);
   const nearbyPoint = roamMode && !interiorStoreId ? snapshot.stores.find(({ store }) => store.id === nearStoreId) : undefined;
 
   // Compute AI optimization recommendation for selected goal & hour
-  const aiRec = useMemo(() => generateAIRecommendation(hour, aiGoal), [hour, aiGoal]);
+  const aiRec = useMemo(() => generateAIRecommendation(hour, aiGoal, trafficProfile), [hour, aiGoal, trafficProfile]);
 
   // Time-of-day autoplay effect (smooth half-hour photographic progression 10:00 -> 23:00)
   useEffect(() => {
@@ -237,6 +250,7 @@ export function App() {
 
   const handleSelectStore = useCallback((id: string | null) => {
     setSelectedStoreId(id);
+    setActiveRoute((route) => route && !route.tour && route.toId !== id ? null : route);
     if (id) {
       setDroneCruise(false);
       setFocusStoreReq((prev) => ({ storeId: id, seq: (prev?.seq ?? 0) + 1 }));
@@ -244,18 +258,16 @@ export function App() {
   }, []);
 
   const triggerCameraPreset = (preset: CameraPreset) => {
-    if (roamMode) setRoamMode(false);
+    if (roamMode) toggleRoamMode(false);
     setDroneCruise(false);
     setCameraPresetReq((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }));
   };
 
-  const startMascotWalkAlongRoute = (fromId: string, toStoreId: string) => {
-    const route = findParkRoute(fromId, toStoreId);
-    if (!route) return;
+  const startMascotWalk = (route: RouteResult) => {
     setActiveRoute(route);
     setDroneCruise(false);
     setRoamMode(true);
-    setFirstPerson(false);
+    setFirstPerson(true);
     setLeftOpen(false);
     setRightOpen(false);
     setSelectedStoreId(null);
@@ -263,37 +275,45 @@ export function App() {
     setAutoWalkReq((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
   };
 
+  const startMascotWalkAlongRoute = (fromId: string, toStoreId: string) => {
+    const route = findParkRoute(fromId, toStoreId);
+    if (route) startMascotWalk(route);
+  };
+
   const handleCancelDroneCruise = useCallback(() => {
     setDroneCruise(false);
   }, []);
 
-  const triggerRouteToStore = (fromId: string, toStoreId: string) => {
-    const route = findParkRoute(fromId, toStoreId);
-    if (route) {
-      setActiveRoute(route);
-      setSelectedStoreId(toStoreId);
-    }
-  };
-
   // Simulated Queue Take-Number -> Cold-Zone Voucher Diversion Closed Loop (No real payment!)
-  const triggerSimulatedQueueDiversion = (hotStoreId: QueueSource) => {
+  const triggerSimulatedQueueDiversion = (hotStoreId: QueueSource, allowPeakExample = false) => {
     const comp = snapshot.stores.find((s) => s.store.id === hotStoreId);
     if (!comp || !comp.store.diversionPartnerId) return;
     const partner = STORE_MAP[comp.store.diversionPartnerId];
     const route = findParkRoute(hotStoreId, partner.id);
     if (!route) return;
 
-    const currentWait = viewMode === 'baseline' ? comp.currentBaseline.waitMins : comp.currentSimulated.waitMins;
-    const peakExample = currentWait < 20;
-    const walkWait = peakExample
-      ? runSimulation(20, BASELINE_PARAMS).stores.find(({ store }) => store.id === hotStoreId)?.currentBaseline.waitMins ?? currentWait
-      : currentWait;
+    const requiredMins = Math.ceil(route.walkMinutes * 2) + 6 + 4;
+    const assess = (scenario: typeof snapshot, baseline: boolean) => {
+      const source = scenario.stores.find(({ store }) => store.id === hotStoreId);
+      const receiver = scenario.stores.find(({ store }) => store.id === partner.id);
+      const sourceState = baseline ? source?.currentBaseline : source?.currentSimulated;
+      const receiverState = baseline ? receiver?.currentBaseline : receiver?.currentSimulated;
+      if (!sourceState?.isOpen) return { message: '排号点当前时段未开放接待。', wait: 0 };
+      if (!receiverState?.isOpen || receiverState.loadRatio >= 0.86) {
+        return { message: '合作点在这个时段无可用体验名额，保留现场候位。', wait: sourceState.waitMins };
+      }
+      if (sourceState.waitMins < requiredMins) {
+        return { message: `当前预计等位 ${sourceState.waitMins} 分钟，往返和体验需预留 ${requiredMins} 分钟，保留现场候位。`, wait: sourceState.waitMins };
+      }
+      return { message: null, wait: sourceState.waitMins };
+    };
 
-    // Ensure simulated mode & coupon visibility so user sees the 3D diversion immediately
-    setViewMode('simulated');
-    if (params.crossCoupon < 60) {
-      setParams((p) => ({ ...p, crossCoupon: 75, neonWayfinding: Math.max(p.neonWayfinding, 70) }));
-    }
+    const current = assess(snapshot, viewMode === 'baseline');
+    const exampleHour = current.message && allowPeakExample ? 20 : undefined;
+    const decision = exampleHour === undefined ? current : assess(runSimulation(exampleHour, BASELINE_PARAMS, trafficProfile), true);
+    setQueueNotice(decision.message ? { sourceId: hotStoreId, message: decision.message } : null);
+    if (decision.message) return;
+
     setActiveRoute(route);
     setSelectedStoreId(partner.id);
     setQueueSession((previous) => ({
@@ -303,14 +323,17 @@ export function App() {
         voucher: issueQueueVoucher(hotStoreId, previous.sequence + 1),
         sourceStoreId: hotStoreId,
         sourceStoreName: comp.store.shortName,
-        waitMins: walkWait,
-        peakExample,
+        waitMins: decision.wait,
+        requiredMins,
+        exampleHour,
+        returned: false,
         partnerStoreId: partner.id,
         partnerStoreName: partner.shortName,
         distanceMeters: route.distanceMeters,
         walkMinutes: route.walkMinutes,
       },
     }));
+    return route;
   };
 
   const redeemSimulatedVoucher = (storeId: string, code: string, itemPrice: number) => {
@@ -421,10 +444,16 @@ export function App() {
           firstPerson={firstPerson}
           pauseRoamInput={Boolean(interiorStoreId || showMethodModal)}
           autoWalkRequest={autoWalkReq}
+          entranceWalkRequest={entranceWalkReq}
           teleportStoreRequest={teleportStoreReq}
           onNearStoreChange={setNearStoreId}
           onAutoWalkArrived={(arrivedId) => {
-            setNearStoreId(arrivedId);
+            setNearStoreId(STORE_MAP[arrivedId] ? arrivedId : null);
+            setQueueSession((previous) => {
+              const ticket = previous.ticket;
+              if (!ticket?.voucher.redeemed || ticket.returned || ticket.sourceStoreId !== arrivedId || activeRoute?.fromId !== ticket.partnerStoreId) return previous;
+              return { ...previous, ticket: { ...ticket, returned: true } };
+            });
           }}
         />
       </div>
@@ -484,36 +513,45 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => toggleRoamMode()}
+            onClick={() => {
+              if (roamMode) {
+                triggerCameraPreset('overview');
+              } else {
+                setActiveRoute(null);
+                setEntranceWalkReq((prev) => ({ entrance: routeEntrance, seq: (prev?.seq ?? 0) + 1 }));
+                toggleRoamMode(true);
+              }
+            }}
             className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold shadow-xl transition-all ${
               roamMode
                 ? 'border-amber-300 bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 ring-2 ring-amber-300/50'
                 : 'border-amber-400/50 bg-slate-900/90 text-amber-200 hover:bg-amber-500/20'
             }`}
-            title="切换汉堡萌宠第一/第三人称上街走动并推门进店体验"
+            title="从导览起点进入地面漫游"
           >
             <Footprints className="h-4 w-4" />
-            {roamMode ? '退出逛街 · 回大屏' : '🍔 萌宠逛街进店'}
+            {roamMode ? '退出逛街 · 回大屏' : '地面漫游'}
           </button>
         </div>
 
         {/* Right Camera Presets + Drone Cruise + Layer Controls + Info */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           <div className="hidden items-center gap-0.5 rounded-lg border border-slate-700/70 bg-slate-900/85 p-1 backdrop-blur-md xl:flex">
-            {(
-              [
-                ['overview', '全景'],
-                ['silos', '五谷筒仓'],
-                ['tanks', '双子罐'],
-                ['chimney', '烟囱主街'],
-                ['west_alley', '赤陶西巷'],
-              ] as [CameraPreset, string][]
-            ).map(([preset, label]) => (
+            <select
+              aria-label="观察机位"
+              className="rounded bg-slate-900 px-1 py-1 text-[11px] text-slate-200 2xl:hidden"
+              value=""
+              onChange={(event) => triggerCameraPreset(event.target.value as CameraPreset)}
+            >
+              <option value="" disabled>机位</option>
+              {CAMERA_OPTIONS.map(([preset, label]) => <option key={preset} value={preset}>{label}</option>)}
+            </select>
+            {CAMERA_OPTIONS.map(([preset, label]) => (
               <button
                 key={preset}
                 type="button"
                 onClick={() => triggerCameraPreset(preset)}
-                className="rounded px-1.5 py-1 text-[11px] text-slate-300 transition hover:bg-slate-700/80 hover:text-white"
+                className="hidden rounded px-1.5 py-1 text-[11px] text-slate-300 transition hover:bg-slate-700/80 hover:text-white 2xl:inline-block"
               >
                 {label}
               </button>
@@ -538,7 +576,7 @@ export function App() {
               [
                 ['heatmap', '热力', '开关地面客流冷热分布图层'],
                 ['crowd', '人流', '开关260个动态游客人流粒子'],
-                ['labels', '标签', '开关12个店铺名称悬浮胶囊'],
+                ['labels', '标签', '开关点位名称'],
                 ['interventions', '改造层', '开关推演新增的铁艺导视灯牌、金色导流飞线与木舞台/非遗市集摊位'],
               ] as [keyof SceneLayers, string, string][]
             ).map(([key, label, tip]) => (
@@ -644,7 +682,7 @@ export function App() {
               }`}
             >
               <Store className="h-3.5 w-3.5" />
-              店铺检索 ({snapshot.stores.length})
+              点位与导览
             </button>
           </div>
           <button
@@ -684,8 +722,30 @@ export function App() {
                   }}
                   className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/25"
                 >
-                  推荐组合
+                  活动演示
                 </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/75 px-2 py-1.5 text-[11px] text-slate-300">
+              <span>客流情景</span>
+              <div className="flex gap-1" role="group" aria-label="客流情景">
+                {(Object.keys(TRAFFIC_PROFILE_LABELS) as TrafficProfile[]).map((profile) => (
+                  <button
+                    key={profile}
+                    type="button"
+                    aria-pressed={trafficProfile === profile}
+                    onClick={() => {
+                      if (trafficProfile !== profile) {
+                        setTrafficProfile(profile);
+                        setQueueSession((previous) => ({ ...previous, ticket: null }));
+                      }
+                    }}
+                    className={'rounded px-2 py-0.5 ' + (trafficProfile === profile ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-white')}
+                  >
+                    {TRAFFIC_PROFILE_LABELS[profile]}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -705,7 +765,7 @@ export function App() {
             {/* Lever 1: Neon Wayfinding */}
             <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
               <div className="mb-1 flex items-center justify-between text-xs">
-                <span className="font-medium text-cyan-200">1. 西巷霓虹导视与光影走廊</span>
+                <span className="font-medium text-cyan-200">1. 入口与厂房巷道导视</span>
                 <span className="font-mono font-bold text-cyan-400">{params.neonWayfinding}%</span>
               </div>
               <input
@@ -721,7 +781,7 @@ export function App() {
                 className="w-full cursor-pointer"
               />
               <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-                点亮老厂房巷道霓虹灯牌与地面光影引导线，打破院墙遮挡导致的冷区视觉盲区。
+                优先在入园分岔和咖啡街与厂房文创交口指明下一站，再比较照明和地面导向的增量效果。
               </p>
             </div>
 
@@ -744,7 +804,7 @@ export function App() {
                 className="w-full cursor-pointer"
               />
               <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
-                用主街长等位样例演示手作或旧物仓联动。券仅在对应点位核销一次，场景显示金色导流弧线。
+                用市集等位样例演示手作或复古市集联动。券仅在对应点位核销一次。
               </p>
             </div>
 
@@ -759,7 +819,7 @@ export function App() {
                   [
                     ['none', '关闭锚点'],
                     ['tanks', '双子罐民谣舞台'],
-                    ['north', '西巷非遗微市集'],
+                    ['north', '厂房非遗微市集'],
                     ['both', '双节点联动'],
                   ] as [PopupAnchorMode, string][]
                 ).map(([modeKey, label]) => (
@@ -822,49 +882,52 @@ export function App() {
                 </span>
               </div>
               <p className="mb-2 text-[10px] leading-relaxed text-slate-300">
-                一键体验主街高峰排队取号后，系统自动派发附近冷区核销券并生成 3D 步行导航路径：
+                检查等位、往返时间和体验余量。高峰演示可调用 20:00 基准样例。
               </p>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => triggerSimulatedQueueDiversion('S03')}
+                  onClick={() => triggerSimulatedQueueDiversion('S03', true)}
                   className="whitespace-nowrap rounded-lg border border-orange-500/50 bg-orange-500/20 px-2 py-1.5 text-[11px] font-semibold text-orange-200 transition hover:bg-orange-500/35"
                 >
-                  朱雀烤场→手作
+                  朱雀市集 → 手作
                 </button>
                 <button
                   type="button"
-                  onClick={() => triggerSimulatedQueueDiversion('S04')}
+                  onClick={() => triggerSimulatedQueueDiversion('S04', true)}
                   className="whitespace-nowrap rounded-lg border border-rose-500/50 bg-rose-500/20 px-2 py-1.5 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/35"
                 >
-                  白塔酒馆→旧物仓
+                  追风市集 → 复古市集
                 </button>
               </div>
 
+              {queueNotice && <p role="status" className="mt-2 text-[11px] text-amber-200">{queueNotice.message}</p>}
               {simulatedTicket && (
                 <div className="mt-2.5 rounded-lg border border-emerald-500/40 bg-slate-950/90 p-2 text-[10px]">
                   <div className="flex items-center justify-between text-emerald-300">
                     <span className="font-mono font-bold">模拟排号 {simulatedTicket.voucher.code}</span>
-                    <span>{simulatedTicket.peakExample ? '20:00 基准样例 · ' : ''}预计等位 {simulatedTicket.waitMins} 分钟</span>
+                    <span>{simulatedTicket.exampleHour ? `${simulatedTicket.exampleHour}:00 基准样例 · ` : ''}预计等位 {simulatedTicket.waitMins} 分钟</span>
                   </div>
                   <div className="mt-1 text-slate-200">
                     {simulatedTicket.sourceStoreName} →{' '}
                     <span className="font-semibold text-cyan-300">
                       {simulatedTicket.partnerStoreName}
                     </span>{' '}
-                    （步行 {simulatedTicket.distanceMeters}m / 约 {simulatedTicket.walkMinutes} 分钟）
+                    （单程 {simulatedTicket.distanceMeters}m / {simulatedTicket.walkMinutes} 分钟 · 预留 {simulatedTicket.requiredMins} 分钟）
                   </div>
                   <div className="mt-1 rounded bg-emerald-500/15 px-1.5 py-1 text-emerald-200">
-                    {simulatedTicket.voucher.rule.label} · {simulatedTicket.voucher.redeemed ? '已核销' : '待核销'}
+                    {simulatedTicket.voucher.rule.label} · {simulatedTicket.returned ? '已返回排号点' : simulatedTicket.voucher.redeemed ? '已核销 · 待返场' : '待核销'}
                   </div>
-                  <button
+                  {!simulatedTicket.returned && <button
                     type="button"
-                    onClick={() => startMascotWalkAlongRoute(simulatedTicket.sourceStoreId, simulatedTicket.partnerStoreId)}
+                    onClick={() => simulatedTicket.voucher.redeemed
+                      ? startMascotWalkAlongRoute(simulatedTicket.partnerStoreId, simulatedTicket.sourceStoreId)
+                      : startMascotWalkAlongRoute(simulatedTicket.sourceStoreId, simulatedTicket.partnerStoreId)}
                     className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md bg-gradient-to-r from-amber-400 to-emerald-400 py-1.5 text-[11px] font-extrabold text-slate-950 shadow hover:brightness-110"
                   >
                     <Footprints className="h-3.5 w-3.5" />
-                    派汉堡萌宠沿 3D 导航走过去进店！
-                  </button>
+                    {simulatedTicket.voucher.redeemed ? '沿线返回排号点' : '沿线去体验'}
+                  </button>}
                 </div>
               )}
             </div>
@@ -872,6 +935,64 @@ export function App() {
         ) : (
           /* Store Search & Directory Tab */
           <div className="flex flex-1 flex-col overflow-hidden p-2.5">
+            <div className="mb-2 space-y-1.5 rounded-lg border border-slate-700/80 bg-slate-900/75 p-2">
+              <div className="grid grid-cols-3 gap-1" role="group" aria-label="园区游线">
+                {PARK_TOURS.map((tour) => (
+                  <button
+                    key={tour.id}
+                    type="button"
+                    aria-pressed={activeRoute?.tour?.id === tour.id}
+                    onClick={() => {
+                      const route = findParkTour(tour);
+                      if (!route) return;
+                      triggerCameraPreset('overview');
+                      setSelectedStoreId(null);
+                      setActiveRoute(route);
+                    }}
+                    className={'rounded px-1 py-1 text-[11px] ' + (activeRoute?.tour?.id === tour.id ? 'bg-emerald-500/25 text-emerald-200' : 'bg-slate-800 text-slate-200 hover:bg-slate-700')}
+                  >
+                    {tour.name}
+                  </button>
+                ))}
+              </div>
+              {activeRoute?.tour && (
+                <div className="space-y-1 text-[10px] text-slate-300">
+                  <p className="leading-relaxed">{activeRoute.steps.join(' → ')}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>{activeRoute.tour.period} · 模型步行 {activeRoute.walkMinutes} 分钟</span>
+                    <button type="button" className="text-emerald-300 hover:text-white" onClick={() => startMascotWalk(activeRoute)}>沿线漫游</button>
+                    <button type="button" className="text-slate-400 hover:text-white" onClick={() => setActiveRoute(null)}>清除</button>
+                  </div>
+                </div>
+              )}
+              <details className="text-[10px] text-slate-300">
+                <summary className="cursor-pointer text-sky-200">三园游览安排</summary>
+                <ul className="mt-1 space-y-1">
+                  {PARK_DISTRICTS.map(({ name, plan }) => (
+                    <li key={name}><strong className="text-slate-100">{name}</strong> · {plan}</li>
+                  ))}
+                </ul>
+                <p className="mt-1">跨园按现场指引接续。</p>
+              </details>
+              <label className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                点位导航起点
+                <select
+                  value={routeEntrance}
+                  onChange={(event) => {
+                    const entrance = event.target.value as ParkEntrance;
+                    setRouteEntrance(entrance);
+                    setActiveRoute((route) => route && !route.tour && route.toId === selectedStoreId
+                      ? findParkRoute(entrance, route.toId)
+                      : route);
+                  }}
+                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-100"
+                >
+                  {(Object.keys(PARK_ENTRANCES) as ParkEntrance[]).map((entrance) => (
+                    <option key={entrance} value={entrance}>{PARK_ENTRANCES[entrance].label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <div className="relative mb-2">
               <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
               <input
@@ -895,10 +1016,10 @@ export function App() {
             <div className="mb-2 flex gap-1">
               {(
                 [
-                  ['all', '全部(12)'],
-                  ['cold', '背街冷区(6)'],
-                  ['hotspot', '热区(4)'],
-                  ['warm', '温区(2)'],
+                  ['all', '全部'],
+                  ['cold', '背街'],
+                  ['hotspot', '热区'],
+                  ['warm', '温区'],
                 ] as ['all' | StoreZone, string][]
               ).map(([zk, label]) => (
                 <button
@@ -911,7 +1032,7 @@ export function App() {
                       : 'bg-slate-900 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {label}
+                  {label} ({zk === 'all' ? snapshot.stores.length : snapshot.stores.filter(({ store }) => store.zone === zk).length})
                 </button>
               ))}
             </div>
@@ -948,9 +1069,9 @@ export function App() {
                       </div>
                       <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] ${statusColor}`}>
                         {!m.isOpen
-                          ? '已打烊'
+                          ? '时段外'
                           : m.status === 'overloaded'
-                          ? `排队${m.waitMins}m`
+                          ? sc.store.isLandmark ? '停留偏密' : '排队' + m.waitMins + 'm'
                           : m.status === 'cold'
                           ? '冷区偏低'
                           : m.status === 'busy'
@@ -961,7 +1082,7 @@ export function App() {
                     <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
                       <span>{sc.store.category}</span>
                       <span>
-                        转化{' '}
+                        {sc.store.isLandmark ? '到访率' : '进店率'}{' '}
                         <strong className="text-slate-200">{sc.dailyBaselineEntryRate}%</strong>
                         {isIntervened && (
                           <>
@@ -1050,7 +1171,7 @@ export function App() {
               </div>
               <div className="mt-2 flex items-baseline justify-between">
                 <div>
-                  <div className="text-[10px] text-slate-400">改造前（现状基准）</div>
+                  <div className="text-[10px] text-slate-400">改造前基准</div>
                   <div className="font-mono text-xl font-bold text-slate-400 line-through decoration-red-400/70">
                     {bKPI.coldEntryRate}%
                   </div>
@@ -1076,7 +1197,7 @@ export function App() {
                   <span className="text-[10px] text-slate-500">/100</span>
                 </div>
                 <div className="mt-0.5 text-[10px] text-emerald-400">
-                  现状 {bKPI.balanceIndex} ({balanceDelta >= 0 ? `+${balanceDelta}` : balanceDelta})
+                  基准 {bKPI.balanceIndex} ({balanceDelta >= 0 ? '+' + balanceDelta : balanceDelta})
                 </div>
               </div>
 
@@ -1088,7 +1209,7 @@ export function App() {
                   </span>
                 </div>
                 <div className="mt-0.5 text-[10px] text-emerald-400">
-                  现状 {bKPI.mainQueueDropRate}% (↓{queueDropDelta}pp)
+                  基准 {bKPI.mainQueueDropRate}% ({queueDropDelta >= 0 ? '↓' : '↑'}{Math.abs(queueDropDelta)}pp)
                 </div>
               </div>
 
@@ -1112,7 +1233,7 @@ export function App() {
                 </span>
               </div>
               <div>
-                <span className="text-slate-400">月增收 </span>
+                <span className="text-slate-400">样本月增收 </span>
                 <span className="font-mono font-semibold text-emerald-300">
                   +¥{sKPI.monthlyGain.toLocaleString()}
                 </span>
@@ -1178,7 +1299,7 @@ export function App() {
                     {aiRec.recommendedParams.popupAnchor === 'both'
                       ? '双节点'
                       : aiRec.recommendedParams.popupAnchor === 'tanks'
-                      ? '四罐区'
+                      ? '储皂罐外侧'
                       : aiRec.recommendedParams.popupAnchor === 'north'
                       ? '北院'
                       : '无'}
@@ -1381,13 +1502,12 @@ export function App() {
             </button>
           </div>
 
-          <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
-            痛点假设 · {POINT_OPERATIONS[selectedStoreComp.store.id]?.pain}
-          </p>
+          <p className="mt-1 text-[10px] leading-relaxed text-slate-300">{selectedStoreComp.store.description}</p>
+          <p className="mt-1 text-[10px] leading-relaxed text-slate-400">试点关注 · {POINT_OPERATIONS[selectedStoreComp.store.id]?.pain}</p>
 
           <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg bg-slate-900/90 p-2 text-center text-[10px]">
             <div>
-              <div className="text-slate-400">{hour}:00 进店</div>
+              <div className="text-slate-400">{hour}:00 {selectedStoreComp.store.isLandmark ? '到访' : '进店'}</div>
               <div className="font-mono text-xs font-bold text-white">
                 {selectedStoreComp.currentBaseline.entries} →{' '}
                 <span className="text-emerald-300">
@@ -1396,36 +1516,41 @@ export function App() {
               </div>
             </div>
             <div>
-              <div className="text-slate-400">全天转化率</div>
+              <div className="text-slate-400">{selectedStoreComp.store.isLandmark ? '全天到访率' : '全天进店率'}</div>
               <div className="font-mono text-xs font-bold text-white">
                 {selectedStoreComp.dailyBaselineEntryRate}% →{' '}
                 <span className="text-cyan-300">{selectedStoreComp.dailySimulatedEntryRate}%</span>
               </div>
             </div>
             <div>
-              <div className="text-slate-400">日均预估营收</div>
+              <div className="text-slate-400">{selectedStoreComp.store.isLandmark ? '全天到访' : '日均预估营收'}</div>
               <div className="font-mono text-xs font-bold text-emerald-300">
-                ¥{selectedStoreComp.dailySimulatedRevenue.toLocaleString()}
+                {selectedStoreComp.store.isLandmark
+                  ? selectedStoreComp.dailySimulatedEntries.toLocaleString() + ' 人次'
+                  : '¥' + selectedStoreComp.dailySimulatedRevenue.toLocaleString()}
               </div>
             </div>
           </div>
 
+          {queueNotice?.sourceId === selectedStoreComp.store.id && (
+            <p role="status" className="mt-2 text-[11px] text-amber-200">{queueNotice.message}</p>
+          )}
           <div className="mt-2 grid grid-cols-2 gap-1.5">
-            <button
+            {!selectedStoreComp.store.isOutdoor && <button
               type="button"
               onClick={() => setInteriorStoreId(selectedStoreComp.store.id)}
               className="col-span-2 flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-orange-500 py-1.5 text-xs font-extrabold text-slate-950 shadow hover:brightness-110"
             >
               <DoorOpen className="h-3.5 w-3.5" />
-              推门进 3D 店内体验 (快捷键 E)
-            </button>
+              {selectedStoreComp.store.isLandmark ? '进入 3D 展区 [E]' : '推门进 3D 店内体验 [E]'}
+            </button>}
             <button
               type="button"
-              onClick={() => startMascotWalkAlongRoute('GATE', selectedStoreComp.store.id)}
+              onClick={() => setActiveRoute(findParkRoute(routeEntrance, selectedStoreComp.store.id))}
               className="flex items-center justify-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
             >
               <Footprints className="h-3 w-3" />
-              萌宠从南门走去
+              从{PARK_ENTRANCES[routeEntrance].label}导航
             </button>
             {selectedStoreComp.store.queueSpilloverSource ? (
               <button
@@ -1441,21 +1566,21 @@ export function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => startMascotWalkAlongRoute('S03', selectedStoreComp.store.id)}
+                onClick={() => startMascotWalkAlongRoute(routeEntrance, selectedStoreComp.store.id)}
                 className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/50 bg-sky-500/20 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
               >
                 <Compass className="h-3 w-3" />
-                萌宠从烤场导流
+                沿线漫游
               </button>
             )}
           </div>
 
-          {activeRoute && (
+          {activeRoute && !activeRoute.tour && activeRoute.toId === selectedStoreComp.store.id && (
             <div className="mt-2 rounded-lg border border-emerald-500/35 bg-emerald-950/40 p-2 text-[10px]">
               <div className="flex items-center justify-between font-semibold text-emerald-300">
                 <span className="flex items-center gap-1">
                   <MapPin className="h-3 w-3" />
-                  3D 步行导航：{activeRoute.fromLabel} → {activeRoute.toLabel}
+                  {activeRoute.fromLabel} → {activeRoute.toLabel}
                 </span>
                 <button
                   type="button"
@@ -1466,8 +1591,11 @@ export function App() {
                 </button>
               </div>
               <div className="mt-0.5 text-slate-300">
-                全程约 <strong>{activeRoute.distanceMeters} 米</strong> · 步行{' '}
+                模型路线约 <strong>{activeRoute.distanceMeters} 米</strong> · 步行{' '}
                 <strong>{activeRoute.walkMinutes} 分钟</strong>
+                {selectedStoreComp.store.queueSpilloverSource && (
+                  <button type="button" className="ml-2 text-emerald-300 hover:text-white" onClick={() => startMascotWalk(activeRoute)}>沿线漫游</button>
+                )}
               </div>
             </div>
           )}
@@ -1478,7 +1606,7 @@ export function App() {
       {roamMode && (
         <div className="pointer-events-auto absolute left-1/2 top-16 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-amber-400/45 bg-slate-950/88 px-3.5 py-2 text-[11px] shadow-2xl backdrop-blur-md">
           <span className="font-bold text-amber-300">
-            🍔 {firstPerson ? '第一人称平视' : '第三人称汉堡萌宠'}逛街中
+            {firstPerson ? '第一人称漫游' : '第三人称萌宠漫游'}
           </span>
           <span className="hidden text-slate-300 md:inline">
             <kbd className="rounded bg-slate-800 px-1 text-amber-200">WASD</kbd> 走动 ·{' '}
@@ -1514,8 +1642,9 @@ export function App() {
           key={nearbyPoint.store.id}
           comparison={nearbyPoint}
           viewMode={viewMode}
+          trafficProfile={trafficProfile}
           llmConfig={llmConfig}
-          onEnter={() => setInteriorStoreId(nearbyPoint.store.id)}
+          onEnter={nearbyPoint.store.isOutdoor ? undefined : () => setInteriorStoreId(nearbyPoint.store.id)}
         />
       )}
 
@@ -1537,14 +1666,12 @@ export function App() {
             }
           }}
           onTakeQueueAndWalkToPartner={(hotId) => {
-            triggerSimulatedQueueDiversion(hotId);
-            const partnerId = STORE_MAP[hotId].diversionPartnerId;
-            if (partnerId) {
-              startMascotWalkAlongRoute(hotId, partnerId);
-            }
+            const route = triggerSimulatedQueueDiversion(hotId);
+            if (route) startMascotWalk(route);
           }}
+          queueNotice={queueNotice?.sourceId === interiorStoreId ? queueNotice.message : undefined}
           onRedeem={redeemSimulatedVoucher}
-          onReturnToSource={storeTicket?.voucher.redeemed
+          onReturnToSource={storeTicket?.voucher.redeemed && !storeTicket.returned
             ? () => startMascotWalkAlongRoute(storeTicket.partnerStoreId, storeTicket.sourceStoreId)
             : undefined}
         />
@@ -1643,19 +1770,19 @@ export function App() {
 
             <div className="mt-4 space-y-3 text-xs leading-relaxed text-slate-300">
               <div className="rounded-lg border border-orange-500/30 bg-orange-950/30 p-3">
-                <div className="font-bold text-orange-300">一、真实商业痛点定义</div>
+                <div className="font-bold text-orange-300">一、片区结构与试点问题</div>
                 <p className="mt-1">
-                  <strong>痛点主体：</strong>郑州记忆·1952油化厂背街/深院中小文创、非遗手作、独立咖啡及旧物仓主理人商户（6家典型点位）与园区运营方。
+                  油化工业遗存片区由郑州记忆·1952创意园、蜜油创意园和密登堡文化园组成。从核心园南入口或正西门可串联工业遗存、咖啡手作和市集夜游，北、东联通口接续另外两个园区。
                 </p>
                 <p className="mt-1">
-                  <strong>发生环节：</strong>入园动线分流、夜间导视触达、主街高峰等位溢出转化环节。游客集中于南门“郑州”墙—烟囱烤场—精酿主街一线导致晚高峰严重排队流失，而一墙之隔的西巷与北院四罐区曝光极低、20:00即早早冷清。
+                  重点观察入口分岔、展陈和市集散场、午后停留接续与夜间等位返场。通道宽度、营业窗口和场次安排需现场核对。
                 </p>
               </div>
 
               <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 p-3">
                 <div className="font-bold text-emerald-300">二、核心经营指标与推演公式</div>
                 <p className="mt-1">
-                  <strong>主指标（冷区有效进店转化率）</strong> = ∑冷区6店有效进店人次 / ∑冷区6店过店客流。指标来自分时仿真，手动模拟核销单独计数。改造杠杆分别作用于过店分流、进店转化、等位流失与营业窗口。
+                  冷区有效进店转化率为背街经营样本有效进店人次除以对应过点人次。公共地标只统计到访。节假日按公开总量级之比测试同一组点位的压力，经营参数和核销均用于推演。
                 </p>
               </div>
 
@@ -1664,7 +1791,7 @@ export function App() {
                 <ul className="mt-1 list-disc space-y-1 pl-4">
                   <li>本系统展示的12个点位客流、排队、等位时长、核销券与营收均为基于园区公开空间肌理构建的<strong>模拟仿真数据</strong>，不包含任何未脱敏真实用户隐私数据。</li>
                   <li>本系统<strong>未接入也不宣称接入</strong>任何真实商业 POS、收银、票务系统，<strong>不涉及真实支付</strong>，<strong>不宣称与高德、美团等第三方平台存在合作关系</strong>。</li>
-                  <li>AI 诊断与策略寻优引擎内置离线多目标优化算法，保证评审离线单文件 HTML 环境 100% 稳定可运行；同时预留可选 OpenAI 兼容 API 接口用于拓展自由问答。</li>
+                  <li>单文件 HTML 可离线运行 3D 导览、仿真与本地 AI 诊断，外部模型问答需要联网。</li>
                 </ul>
               </div>
             </div>

@@ -1,6 +1,6 @@
 const QUEUE_VOUCHERS = {
   S03: { label: '非遗手作 85 折体验券', rate: 0.85 },
-  S04: { label: '旧物仓满 60 减 10 元券', minimum: 60, amount: 10 },
+  S04: { label: '复古市集满 60 减 10 元券', minimum: 60, amount: 10 },
 } as const;
 
 export type QueueSource = keyof typeof QUEUE_VOUCHERS;

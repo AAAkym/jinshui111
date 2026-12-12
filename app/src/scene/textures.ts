@@ -22,6 +22,70 @@ function hash(n: number): number {
   return x - Math.floor(x);
 }
 
+export function createPaintedLettering(rows: string[], color: string, width = 512, height = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  const line = height / rows.length;
+  const chars = Math.max(...rows.map((row) => row.length));
+  ctx.font = `900 ${Math.round(Math.min(line * 0.88, width * 0.94 / chars))}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  rows.forEach((row, i) => ctx.fillText(row, width / 2, (i + 0.53) * line));
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 1300; i++) {
+    ctx.fillStyle = `rgba(0,0,0,${0.14 + hash(i * 2.73) * 0.58})`;
+    ctx.fillRect(hash(i * 3.11) * width, hash(i * 7.73) * height, 1 + hash(i * 9.31) * 4, 1 + hash(i * 6.17) * 3);
+  }
+  return makeTex(canvas);
+}
+
+export function createResidentialFacadeTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#9c968a';
+  ctx.fillRect(0, 0, 384, 320);
+  for (let floor = 0; floor < 2; floor++) {
+    const y = floor * 160;
+    const facade = ctx.createLinearGradient(0, y, 0, y + 160);
+    facade.addColorStop(0, '#969084');
+    facade.addColorStop(0.62, '#b9b1a1');
+    facade.addColorStop(1, '#a19a8e');
+    ctx.fillStyle = facade;
+    ctx.fillRect(0, y, 384, 160);
+    for (const x of [25, 201]) {
+      ctx.fillStyle = '#655f58';
+      ctx.fillRect(x, y + 28, 135, 103);
+      const window = ctx.createLinearGradient(0, y + 33, 0, y + 124);
+      window.addColorStop(0, '#849399');
+      window.addColorStop(0.37, '#66797f');
+      window.addColorStop(1, '#353d40');
+      ctx.fillStyle = window;
+      ctx.fillRect(x + 6, y + 34, 123, 91);
+      ctx.fillStyle = '#7b766d';
+      ctx.fillRect(x + 44, y + 33, 4, 92);
+      ctx.fillRect(x + 89, y + 33, 4, 92);
+      ctx.fillStyle = '#c4baab';
+      ctx.fillRect(x - 6, y + 128, 147, 8);
+      ctx.fillStyle = '#7d766b';
+      ctx.fillRect(x + 111, y + 107, 29, 18);
+    }
+    ctx.fillStyle = '#817c72';
+    ctx.fillRect(0, y + 151, 384, 2);
+  }
+  for (const x of [0, 176, 372]) {
+    ctx.fillStyle = '#8f877b';
+    ctx.fillRect(x, 0, 7, 320);
+    ctx.fillStyle = '#c5baa9';
+    ctx.fillRect(x + 7, 0, 5, 320);
+  }
+  return makeTex(canvas);
+}
+
 /**
  * 1952 Soviet weathered red-brick PBR texture with authentic dark charcoal wainscot base,
  * peeling stucco patches, individual brick shading, recessed mortar bump, and optional climbing ivy.
@@ -217,93 +281,6 @@ export function createCorrugatedRoofPBR(
 }
 
 /**
- * 70-year-old weathered rust-brown steel tank PBR texture with bold vertical lettering
- * ("天荒地老" or "你烧我燎") for the iconic Twin Soap Storage Tanks.
- */
-export function createRustTankPBR(verticalText: string): PBRMapSet {
-  const w = 1024;
-  const h = 512;
-  const colCanvas = document.createElement('canvas');
-  colCanvas.width = w;
-  colCanvas.height = h;
-  const ctx = colCanvas.getContext('2d')!;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = w;
-  bumpCanvas.height = h;
-  const bctx = bumpCanvas.getContext('2d')!;
-
-  // Rich weathered Corten rust base gradient
-  const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
-  baseGrad.addColorStop(0, '#6c3420');
-  baseGrad.addColorStop(0.3, '#8b4225');
-  baseGrad.addColorStop(0.7, '#793921');
-  baseGrad.addColorStop(1, '#4c2418');
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  bctx.fillStyle = '#909090';
-  bctx.fillRect(0, 0, w, h);
-
-  // Welded steel plate grid & rust streaks
-  for (let i = 0; i < 420; i++) {
-    const rx = hash(i * 11.7) * w;
-    const ry = hash(i * 29.3) * h;
-    const rw = 8 + hash(i * 7.3) * 44;
-    const rh = 18 + hash(i * 19.1) * 90;
-    const colors = ['rgba(154, 72, 34, 0.35)', 'rgba(82, 34, 18, 0.32)', 'rgba(180, 95, 45, 0.22)', 'rgba(52, 42, 38, 0.28)'];
-    ctx.fillStyle = colors[i % colors.length];
-    ctx.fillRect(rx, ry, rw, rh);
-
-    bctx.fillStyle = i % 2 === 0 ? 'rgba(210,210,210,0.22)' : 'rgba(55,55,55,0.25)';
-    bctx.fillRect(rx, ry, rw, rh);
-  }
-
-  // Horizontal & vertical welded tank ring seams
-  ctx.strokeStyle = 'rgba(32,16,10,0.52)';
-  ctx.lineWidth = 3;
-  bctx.strokeStyle = '#e8e8e8';
-  bctx.lineWidth = 3;
-  for (let y = 64; y < h; y += 85) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-    bctx.beginPath();
-    bctx.moveTo(0, y);
-    bctx.lineTo(w, y);
-    bctx.stroke();
-  }
-  for (let x = 0; x < w; x += 128) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-  }
-
-  // Paint vertical weathered cream-white characters on BOTH front and side quadrants so visible from multiple angles
-  const chars = Array.from(verticalText);
-  for (const centerX of [w * 0.25, w * 0.75]) {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 246, 232, 0.92)';
-    ctx.shadowColor = 'rgba(35, 14, 8, 0.65)';
-    ctx.shadowBlur = 10;
-    ctx.font = '900 76px "Microsoft YaHei", "PingFang SC", serif';
-    chars.forEach((ch, idx) => {
-      ctx.fillText(ch, centerX, 95 + idx * 96);
-    });
-    ctx.restore();
-  }
-
-  return {
-    map: makeTex(colCanvas, 1, 1, true),
-    bumpMap: makeTex(bumpCanvas, 1, 1, false),
-  };
-}
-
-/**
  * Iconic weathered raw concrete 5-grain silo texture ("稷 / 黍 / 稻 / 麦 / 菽")
  * matching the real Douyin hero photograph!
  */
@@ -407,7 +384,7 @@ export function createGrainSiloPBR(
  * Multi-pane black-steel industrial window facade texture with realistic interior depth,
  * warm pendant lamp gradient, mullions, and diagonal glass sky reflection.
  */
-export function createIndustrialWindowTexture(arched = false, warmHex = '#ffcf70'): {
+export function createIndustrialWindowTexture(arched = false, warmHex = '#ffcf70', showInteriorLight = true): {
   map: THREE.CanvasTexture;
   emissiveMap: THREE.CanvasTexture;
 } {
@@ -449,20 +426,22 @@ export function createIndustrialWindowTexture(arched = false, warmHex = '#ffcf70
   ctx.save();
   clipGlass(ctx);
   const roomGrad = ctx.createLinearGradient(0, 16, 0, size - 18);
-  roomGrad.addColorStop(0, '#1f2937');
-  roomGrad.addColorStop(0.38, '#3b2f28');
-  roomGrad.addColorStop(0.75, '#6b4c35');
-  roomGrad.addColorStop(1, '#29221e');
+  roomGrad.addColorStop(0, showInteriorLight ? '#1f2937' : '#60717a');
+  roomGrad.addColorStop(0.38, showInteriorLight ? '#3b2f28' : '#424f54');
+  roomGrad.addColorStop(0.75, showInteriorLight ? '#6b4c35' : '#2c3437');
+  roomGrad.addColorStop(1, showInteriorLight ? '#29221e' : '#24272a');
   ctx.fillStyle = roomGrad;
   ctx.fillRect(0, 0, size, size);
 
   // Interior warm pendant lamp halo
-  const lampHalo = ctx.createRadialGradient(size * 0.5, size * 0.42, 4, size * 0.5, size * 0.48, 88);
-  lampHalo.addColorStop(0, 'rgba(255, 226, 160, 0.85)');
-  lampHalo.addColorStop(0.45, 'rgba(234, 150, 70, 0.35)');
-  lampHalo.addColorStop(1, 'rgba(20, 18, 22, 0)');
-  ctx.fillStyle = lampHalo;
-  ctx.fillRect(0, 0, size, size);
+  if (showInteriorLight) {
+    const lampHalo = ctx.createRadialGradient(size * 0.5, size * 0.42, 4, size * 0.5, size * 0.48, 88);
+    lampHalo.addColorStop(0, 'rgba(255, 226, 160, 0.85)');
+    lampHalo.addColorStop(0.45, 'rgba(234, 150, 70, 0.35)');
+    lampHalo.addColorStop(1, 'rgba(20, 18, 22, 0)');
+    ctx.fillStyle = lampHalo;
+    ctx.fillRect(0, 0, size, size);
+  }
 
   // Diagonal exterior sky reflection streak on glass
   ctx.fillStyle = 'rgba(186, 230, 253, 0.16)';

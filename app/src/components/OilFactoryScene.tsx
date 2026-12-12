@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -11,10 +10,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import {
   STORES,
   STORE_MAP,
+  PARK_ENTRANCES,
   STREET_EDGES,
   STREET_WAYPOINTS,
+  type ParkEntrance,
   type StoreNode,
 } from '../data/oilFactoryData';
+import { CHIMNEY_POSITION, constrainToPark, sitePosition } from '../data/parkSite';
 import type {
   RouteResult,
   SimParams,
@@ -27,13 +29,14 @@ import {
   type SolidCircleObstacle,
 } from '../scene/buildOilFactoryWorld';
 import { createBurgerMascot } from '../scene/createBurgerMascot';
+import { createOutdoorSky } from '../scene/outdoorSky';
 import {
   createContactAOTexture,
   createSignTexture,
   createWoodPlanksPBR,
 } from '../scene/textures';
 
-export type CameraPreset = 'overview' | 'silos' | 'tanks' | 'chimney' | 'west_alley';
+export type CameraPreset = 'overview' | 'factory' | 'wall' | 'silos' | 'tanks' | 'chimney' | 'west_alley' | 'miyou';
 
 export interface SceneLayers {
   heatmap: boolean;
@@ -61,6 +64,7 @@ interface OilFactorySceneProps {
   firstPerson?: boolean;
   pauseRoamInput?: boolean;
   autoWalkRequest?: { seq: number } | null;
+  entranceWalkRequest?: { entrance: ParkEntrance; seq: number } | null;
   teleportStoreRequest?: { storeId: string; seq: number } | null;
   onNearStoreChange?: (storeId: string | null) => void;
   onAutoWalkArrived?: (storeId: string) => void;
@@ -105,7 +109,7 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     skyHorizon: new THREE.Color('#c8e2f5'),
     sunGlow: new THREE.Color('#fff5d6'),
     fog: new THREE.Color('#b8d4ea'),
-    fogDensity: 0.0022,
+    fogDensity: 0.0010,
     sunPos: new THREE.Vector3(62, 68, 42),
     sunColor: new THREE.Color('#fff9ed'),
     sunInt: 2.3,
@@ -122,7 +126,7 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     skyHorizon: new THREE.Color('#bfdcf2'),
     sunGlow: new THREE.Color('#fff8e1'),
     fog: new THREE.Color('#b4cfe6'),
-    fogDensity: 0.002,
+    fogDensity: 0.00085,
     sunPos: new THREE.Vector3(24, 82, 48),
     sunColor: new THREE.Color('#fffaf0'),
     sunInt: 2.45,
@@ -134,22 +138,21 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     exposure: 1.08,
   },
   {
-    // 17:00 Golden Hour — warm amber sunlight casting iconic long chimney & silo shadows!
     hour: 17,
-    skyTop: new THREE.Color('#2b528c'),
-    skyHorizon: new THREE.Color('#f0a268'),
-    sunGlow: new THREE.Color('#ffbe6b'),
-    fog: new THREE.Color('#c98f6d'),
-    fogDensity: 0.0026,
-    sunPos: new THREE.Vector3(-76, 26, 46),
-    sunColor: new THREE.Color('#ffb259'),
-    sunInt: 2.35,
-    hemiSky: new THREE.Color('#fed7aa'),
-    hemiGround: new THREE.Color('#6b483b'),
-    hemiInt: 0.92,
-    nightFactor: 0.28,
-    bloomStrength: 0.22,
-    exposure: 1.08,
+    skyTop: new THREE.Color('#4b7bad'),
+    skyHorizon: new THREE.Color('#c5d1d7'),
+    sunGlow: new THREE.Color('#ffe1ba'),
+    fog: new THREE.Color('#c3d1db'),
+    fogDensity: 0.0012,
+    sunPos: new THREE.Vector3(-74, 49, -26),
+    sunColor: new THREE.Color('#fff0db'),
+    sunInt: 2.15,
+    hemiSky: new THREE.Color('#dce9f3'),
+    hemiGround: new THREE.Color('#85857a'),
+    hemiInt: 1.02,
+    nightFactor: 0.08,
+    bloomStrength: 0.05,
+    exposure: 1.09,
   },
   {
     // 18:30 Blue Hour Dusk — pink-violet horizon, crisp red-brick detail + freshly lit neons!
@@ -157,16 +160,16 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     skyTop: new THREE.Color('#142047'),
     skyHorizon: new THREE.Color('#a45a7a'),
     sunGlow: new THREE.Color('#ff7b54'),
-    fog: new THREE.Color('#34294a'),
-    fogDensity: 0.0033,
+    fog: new THREE.Color('#6a7389'),
+    fogDensity: 0.0018,
     sunPos: new THREE.Vector3(-82, 12, 22),
-    sunColor: new THREE.Color('#ff844b'),
+    sunColor: new THREE.Color('#ffd1a8'),
     sunInt: 1.1,
     hemiSky: new THREE.Color('#93c5fd'),
     hemiGround: new THREE.Color('#4b3536'),
     hemiInt: 0.78,
     nightFactor: 0.78,
-    bloomStrength: 0.38,
+    bloomStrength: 0.14,
     exposure: 1.12,
   },
   {
@@ -176,7 +179,7 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     skyHorizon: new THREE.Color('#1d2745'),
     sunGlow: new THREE.Color('#3b4c78'),
     fog: new THREE.Color('#111930'),
-    fogDensity: 0.0036,
+    fogDensity: 0.002,
     sunPos: new THREE.Vector3(-35, 58, -32),
     sunColor: new THREE.Color('#93c5fd'),
     sunInt: 0.65,
@@ -184,7 +187,7 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     hemiGround: new THREE.Color('#45302a'),
     hemiInt: 0.68,
     nightFactor: 1.0,
-    bloomStrength: 0.44,
+    bloomStrength: 0.22,
     exposure: 1.16,
   },
   {
@@ -193,7 +196,7 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     skyHorizon: new THREE.Color('#17203a'),
     sunGlow: new THREE.Color('#2c3a61'),
     fog: new THREE.Color('#0d1428'),
-    fogDensity: 0.0038,
+    fogDensity: 0.0022,
     sunPos: new THREE.Vector3(-25, 55, -36),
     sunColor: new THREE.Color('#93c5fd'),
     sunInt: 0.55,
@@ -201,7 +204,7 @@ const LIGHTING_KEYFRAMES: LightingKeyframe[] = [
     hemiGround: new THREE.Color('#3b2824'),
     hemiInt: 0.62,
     nightFactor: 1.0,
-    bloomStrength: 0.46,
+    bloomStrength: 0.22,
     exposure: 1.15,
   },
 ];
@@ -237,20 +240,35 @@ function sampleLighting(hour: number) {
   return kf[2];
 }
 
+function siteCamera(point: [number, number, number], height: number, offset: [number, number, number]) {
+  const [x, , z] = point;
+  const pos: [number, number, number] = [x + offset[0], offset[1], z + offset[2]];
+  const target: [number, number, number] = [x, height, z];
+  return { pos, target };
+}
+
 const CAMERA_PRESETS: Record<
   CameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  // High cinematic 3/4 bird's-eye framing the entire 1:1 satellite footprint
-  overview: { pos: [-14, 78, 108], target: [2, 3, 2] },
-  // Street-level viral Douyin shot: frames ALL 5 "稷黍稻麦菽" silos + red lanterns + blue culvert pipes cleanly!
-  silos: { pos: [-16, 9.5, 20], target: [26, 8.8, 14] },
-  // Side-by-side framing of BOTH "天荒地老" & "你烧我燎" rusted tanks + golden crown + 47m Chimney behind!
-  tanks: { pos: [-7, 10.5, 19], target: [3, 7.2, -3] },
-  // Looking north down the East tree-lined avenue under "华夏" pipe gantry toward 47m Chimney
-  chimney: { pos: [13.5, 13, 14], target: [16, 15, -33] },
-  // Framing the 150m terracotta-end long hall + 荒荒岛 coffee alley + prayer flags
-  west_alley: { pos: [-48, 22, 30], target: [-22, 4.5, 4] },
+  overview: { pos: [29, 490, 335], target: [24, 1, -65] },
+  factory: siteCamera(STORE_MAP.S06.position, 6, [-42, 60, 156]),
+  wall: siteCamera(STORE_MAP.S01.position, 2.98, [3.75, 2.7, -17.1]),
+  silos: siteCamera(STORE_MAP.S05.position, 3, [-26, 15, 21]),
+  tanks: siteCamera(STORE_MAP.S10.position, 6, [4, 4.8, 24]),
+  chimney: siteCamera(CHIMNEY_POSITION, 22, [-24, 13, 76]),
+  west_alley: siteCamera(STORE_MAP.S07.entrancePos, 2.35, [9.6, 2.9, 3.8]),
+  miyou: siteCamera(STREET_WAYPOINTS.find(({ id }) => id === PARK_ENTRANCES.MIYOU_GATE.waypointId)!.pos, 2.7, [-13, 2.35, -4.2]),
+};
+const INITIAL_CAMERA = CAMERA_PRESETS.factory;
+const SOUTH_SPAWN = sitePosition([616, 799], 0.12);
+const ENTRANCE_FORWARD: Record<ParkEntrance, string> = {
+  GATE: 'W_ZHUQUE',
+  WEST_GATE: 'W_WEST_PLAZA',
+  NORTH_GATE: 'W_NORTH_WALK',
+  EAST_GATE: 'W_MIDEN_COURT',
+  MIYOU_GATE: 'W_MIYOU_W_WALK',
+  MIDEN_GATE: 'W_MIDEN_TURN',
 };
 
 interface CrowdAgent {
@@ -279,6 +297,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   firstPerson = false,
   pauseRoamInput = false,
   autoWalkRequest = null,
+  entranceWalkRequest = null,
   teleportStoreRequest = null,
   onNearStoreChange,
   onAutoWalkArrived,
@@ -315,10 +334,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   onNearStoreRef.current = onNearStoreChange;
   onAutoWalkArrivedRef.current = onAutoWalkArrived;
 
-  // Player mascot persistent state across mode switches (spawns in center of East Main Boulevard)
+  // Player mascot persistent state across mode switches.
   const playerStateRef = useRef({
-    pos: new THREE.Vector3(13.5, 0.12, 41),
-    yaw: 0, // 0 = looking North (-Z) up East Tree-Lined Avenue!
+    pos: new THREE.Vector3(...SOUTH_SPAWN),
+    yaw: 0,
     pitch: 0.08,
     autoWalking: false,
     autoSegIdx: 0,
@@ -331,8 +350,8 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     target: THREE.Vector3;
     active: boolean;
   }>({
-    pos: new THREE.Vector3(...CAMERA_PRESETS.overview.pos),
-    target: new THREE.Vector3(...CAMERA_PRESETS.overview.target),
+    pos: new THREE.Vector3(...INITIAL_CAMERA.pos),
+    target: new THREE.Vector3(...INITIAL_CAMERA.target),
     active: false,
   });
 
@@ -358,6 +377,15 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       playerStateRef.current.autoWalking = false;
       return;
     }
+    if (store.style === 'zz_wall' || store.style === 'twin_tanks') {
+      const preset = CAMERA_PRESETS[store.style === 'zz_wall' ? 'wall' : 'tanks'];
+      cameraGoalRef.current = {
+        pos: new THREE.Vector3(...preset.pos),
+        target: new THREE.Vector3(...preset.target),
+        active: true,
+      };
+      return;
+    }
     const [sx, , sz] = store.position;
     cameraGoalRef.current = {
       pos: new THREE.Vector3(sx + (sx >= 0 ? -22 : 22), 20, sz + 26),
@@ -377,27 +405,50 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
   }, [teleportStoreRequest]);
 
   useEffect(() => {
+    if (!entranceWalkRequest) return;
+    const { entrance } = entranceWalkRequest;
+    const gate = STREET_WAYPOINTS.find(({ id }) => id === PARK_ENTRANCES[entrance].waypointId);
+    const forward = STREET_WAYPOINTS.find(({ id }) => id === ENTRANCE_FORWARD[entrance]);
+    if (!gate || !forward) return;
+    const [x, , z] = gate.pos;
+    const dx = forward.pos[0] - x;
+    const dz = forward.pos[2] - z;
+    const length = Math.hypot(dx, dz);
+    const [startX, startZ] = constrainToPark(x - 2.65 * dx / length, z - 2.65 * dz / length);
+    const player = playerStateRef.current;
+    player.pos.set(startX, 0.12, startZ);
+    player.yaw = Math.atan2(-dx, -dz);
+    player.pitch = 0;
+    player.autoWalking = false;
+  }, [entranceWalkRequest]);
+
+  useEffect(() => {
     if (!autoWalkRequest) return;
     const route = activeRouteRef.current;
     if (route && route.points.length >= 2) {
-      playerStateRef.current.pos.set(route.points[0][0], 0.12, route.points[0][2]);
-      playerStateRef.current.autoWalking = true;
-      playerStateRef.current.autoSegIdx = 0;
-      playerStateRef.current.autoSegT = 0;
+      const player = playerStateRef.current;
+      const [start, next] = route.points;
+      player.pos.set(start[0], 0.12, start[2]);
+      player.yaw = Math.atan2(start[0] - next[0], start[2] - next[2]);
+      player.pitch = 0;
+      player.autoWalking = true;
+      player.autoSegIdx = 0;
+      player.autoSegT = 0;
     }
   }, [autoWalkRequest]);
 
   useEffect(() => {
-    if (!activeRoute) return;
-    const pts = activeRoute.points;
-    if (pts.length >= 2) {
-      const mid = pts[Math.floor(pts.length / 2)];
-      cameraGoalRef.current = {
-        pos: new THREE.Vector3(mid[0] - 20, 48, mid[2] + 48),
-        target: new THREE.Vector3(mid[0], 2, mid[2]),
-        active: true,
-      };
-    }
+    if (!activeRoute || activeRoute.points.length < 2) return;
+    const points = activeRoute.points;
+    const bounds = new THREE.Box3().setFromPoints(points.map((point) => new THREE.Vector3(...point)));
+    const centre = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const span = Math.max(40, size.x, size.z);
+    cameraGoalRef.current = {
+      pos: new THREE.Vector3(centre.x - span * 0.1, span * 1.36, centre.z + span * 0.91),
+      target: centre,
+      active: true,
+    };
   }, [activeRoute]);
 
   // Load external photorealistic .glb / .gltf model if user/teammates import one
@@ -449,10 +500,12 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
     // ==================== SCENE, RENDERER & PMREM IBL ====================
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2('#c98f6d', 0.0026);
+    const initialLight = sampleLighting(displayHourRef.current);
+    const fog = new THREE.Fog(initialLight.fog, 255, 240 + 1 / initialLight.fogDensity);
+    scene.fog = fog;
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 520);
-    camera.position.set(...CAMERA_PRESETS.overview.pos);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 1800);
+    camera.position.set(...INITIAL_CAMERA.pos);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -463,19 +516,16 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = initialLight.exposure;
     container.appendChild(renderer.domElement);
 
-    // Subtle PBR Environment Reflection (IBL) for realistic metallic tanks, sky-blue vault & glass!
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.42;
+    scene.environmentIntensity = 0.3;
 
     // Cinematic Post-Processing (RenderPass + Selective High-Threshold UnrealBloomPass + OutputPass)
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.22, 0.52, 0.92);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), initialLight.bloomStrength, 0.35, 1.1);
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
 
@@ -483,9 +533,9 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
     controls.maxPolarAngle = Math.PI * 0.485;
-    controls.minDistance = 12;
-    controls.maxDistance = 195;
-    controls.target.set(...CAMERA_PRESETS.overview.target);
+    controls.minDistance = 5;
+    controls.maxDistance = 950;
+    controls.target.set(...INITIAL_CAMERA.target);
 
     const cancelAutoMotion = () => {
       cameraGoalRef.current.active = false;
@@ -493,65 +543,28 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     };
     controls.addEventListener('start', cancelAutoMotion);
 
-    // ==================== PHYSICAL ATMOSPHERIC GRADIENT SKY DOME ====================
-    const skyUniforms = {
-      uTopColor: { value: new THREE.Color('#2b528c') },
-      uHorizonColor: { value: new THREE.Color('#f0a268') },
-      uSunColor: { value: new THREE.Color('#ffbe6b') },
-      uSunDir: { value: new THREE.Vector3(-0.7, 0.25, 0.45).normalize() },
-    };
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: skyUniforms,
-      vertexShader: `
-        varying vec3 vWorldPos;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uTopColor;
-        uniform vec3 uHorizonColor;
-        uniform vec3 uSunColor;
-        uniform vec3 uSunDir;
-        varying vec3 vWorldPos;
-        void main() {
-          vec3 dir = normalize(vWorldPos);
-          float h = clamp(dir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.58));
-          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          col += uSunColor * pow(sunDot, 22.0) * 0.45;
-          col += uSunColor * pow(sunDot, 220.0) * 0.75;
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), skyMat);
-    scene.add(skyDome);
+    const outdoorSky = createOutdoorSky(scene, pmrem, initialLight);
 
     // ==================== PRIMARY SUN & HEMISPHERE LIGHTING ====================
-    const hemiLight = new THREE.HemisphereLight('#fed7aa', '#6b483b', 0.92);
+    const hemiLight = new THREE.HemisphereLight(initialLight.hemiSky, initialLight.hemiGround, initialLight.hemiInt);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight('#ffb259', 2.35);
-    sunLight.position.set(-76, 26, 46);
+    const sunLight = new THREE.DirectionalLight(initialLight.sunColor, initialLight.sunInt);
+    sunLight.position.copy(initialLight.sunPos).multiplyScalar(5);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 260;
-    sunLight.shadow.camera.left = -82;
-    sunLight.shadow.camera.right = 82;
-    sunLight.shadow.camera.top = 82;
-    sunLight.shadow.camera.bottom = -82;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.04;
+    sunLight.shadow.camera.far = 950;
+    sunLight.shadow.camera.left = -310;
+    sunLight.shadow.camera.right = 310;
+    sunLight.shadow.camera.top = 310;
+    sunLight.shadow.camera.bottom = -310;
+    sunLight.shadow.bias = -0.00012;
+    sunLight.shadow.normalBias = 0.09;
     scene.add(sunLight);
 
     // Subtle cool rim fill light so shadowed red-brick walls always show rich detail
-    const fillLight = new THREE.DirectionalLight('#93c5fd', 0.35);
+    const fillLight = new THREE.DirectionalLight('#dce8f0', 0.26);
     fillLight.position.set(60, 40, -55);
     scene.add(fillLight);
 
@@ -560,12 +573,16 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
     // ==================== 3D GROUND HEATMAP LAYER ====================
     const heatCanvas = document.createElement('canvas');
-    heatCanvas.width = 256;
-    heatCanvas.height = 256;
+    heatCanvas.width = 512;
+    heatCanvas.height = 512;
     const heatCtx = heatCanvas.getContext('2d')!;
     const heatTex = new THREE.CanvasTexture(heatCanvas);
+    const heatBounds = new THREE.Box3().setFromPoints(STORES.map(({ entrancePos }) => new THREE.Vector3(...entrancePos)));
+    heatBounds.expandByScalar(30);
+    const heatCentre = heatBounds.getCenter(new THREE.Vector3());
+    const heatSpan = Math.max(heatBounds.max.x - heatBounds.min.x, heatBounds.max.z - heatBounds.min.z);
     const heatPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(102, 108),
+      new THREE.PlaneGeometry(heatSpan, heatSpan),
       new THREE.MeshBasicMaterial({
         map: heatTex,
         transparent: true,
@@ -575,18 +592,18 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       })
     );
     heatPlane.rotation.x = -Math.PI / 2;
-    heatPlane.position.set(0, 0.2, 2);
+    heatPlane.position.set(heatCentre.x, 0.19, heatCentre.z);
     scene.add(heatPlane);
 
     function redrawHeatmap(snap: SimulationSnapshot, mode: 'baseline' | 'simulated') {
-      heatCtx.clearRect(0, 0, 256, 256);
+      heatCtx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
       for (const sc of snap.stores) {
         const m = mode === 'baseline' ? sc.currentBaseline : sc.currentSimulated;
         if (m.passersby <= 5) continue;
-        const u = ((sc.store.position[0] + 51) / 102) * 256;
-        const v = ((sc.store.position[2] + 52) / 108) * 256;
+        const u = (0.5 + (sc.store.entrancePos[0] - heatCentre.x) / heatSpan) * heatCanvas.width;
+        const v = (0.5 + (sc.store.entrancePos[2] - heatCentre.z) / heatSpan) * heatCanvas.height;
         const intensity = Math.min(1, m.entries / 70 + m.loadRatio * 0.28);
-        const radius = 24 + intensity * 25;
+        const radius = ((12 + intensity * 13) / heatSpan) * heatCanvas.width;
 
         const grad = heatCtx.createRadialGradient(u, v, 2, u, v, radius);
         if (m.status === 'overloaded') {
@@ -664,10 +681,11 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       strip.lookAt(vb);
       neonCorridorGroup.add(strip);
 
-      // Place vintage iron wayfinding signpost strictly on perpendicular sidewalk shoulder (never on road!)
+      // Place the post on the shoulder of the same segment.
       const isEastWest = Math.abs(vb.x - va.x) >= Math.abs(vb.z - va.z);
-      const signX = isEastWest ? mid.x : mid.x + 2.5;
-      const signZ = isEastWest ? mid.z + (mid.z >= 0 ? 2.6 : -2.6) : mid.z;
+      const shoulder = (edge.width ?? 6) * 0.5 + 0.7;
+      const signX = mid.x - (vb.z - va.z) / len * shoulder;
+      const signZ = mid.z + (vb.x - va.x) / len * shoulder;
       signpostCircles.push({ cx: signX, cz: signZ, r: 0.42 });
 
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.4, 8), signpostPoleMat);
@@ -695,13 +713,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
     // 2) Cross-Coupon Parabolic OD Diversion Arcs (Hotspots -> Cold Gems)
     const odArcGroup = new THREE.Group();
-    const odPairs: [string, string][] = [
-      ['S03', 'S09'], // 烟囱朱雀夜市 -> 非遗手作工坊
-      ['S04', 'S11'], // 白塔民谣酒馆 -> 北区旧物仓
-      ['S05', 'S10'], // 五谷筒仓市集 -> 天荒地老双子罐
-      ['S05', 'S08'], // 五谷筒仓市集 -> 长厂房文创仓
-      ['S01', 'S12'], // 郑州打卡墙 -> 旧铁轨旅拍馆
-    ];
+    const odPairs = STORES.flatMap(({ id, diversionPartnerId }) => diversionPartnerId ? [[id, diversionPartnerId]] : []);
     const odCurves: THREE.QuadraticBezierCurve3[] = [];
     const odBeads: THREE.Mesh[] = [];
     const odArcMat = new THREE.MeshBasicMaterial({
@@ -907,61 +919,60 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     }
 
     // Placed in dedicated open courtyard bays completely clear of every walking street & doorway!
-    const tanksPopup = createRealisticFolkStage('双子罐 · 民谣木舞台');
-    tanksPopup.position.set(1.5, 0, 18.5);
+    const tanksPopup = createRealisticFolkStage('储皂罐 · 工业故事');
+    tanksPopup.position.set(...sitePosition([439, 668]));
     interventionsGroup.add(tanksPopup);
-    const tanksPopupBox: SolidBoxObstacle = { cx: 1.5, cz: 18.8, hw: 3.9, hd: 3.3 };
+    const tanksPopupBox: SolidBoxObstacle = { cx: tanksPopup.position.x, cz: tanksPopup.position.z + 0.3, hw: 3.9, hd: 3.3 };
 
     const northPopup = createRealisticCraftMarket('西巷 · 非遗手作市集');
-    northPopup.position.set(-16.5, 0, -25.0);
+    northPopup.position.set(...sitePosition([553, 471]));
     interventionsGroup.add(northPopup);
-    const northPopupBox: SolidBoxObstacle = { cx: -16.5, cz: -25.0, hw: 5.0, hd: 2.5 };
+    const northPopupBox: SolidBoxObstacle = { cx: northPopup.position.x, cz: northPopup.position.z, hw: 5.0, hd: 2.5 };
 
     // ==================== 3D NAVIGATION ROUTE OVERLAY ====================
     const routeGroup = new THREE.Group();
     scene.add(routeGroup);
-    let routeCurve: THREE.CatmullRomCurve3 | null = null;
+    let routeCurve: THREE.CurvePath<THREE.Vector3> | null = null;
     let routeBeacon: THREE.Mesh | null = null;
     let lastRouteKey = '';
 
     function syncRouteGeometry(route: RouteResult | null) {
-      const key = route ? `${route.fromId}->${route.toId}` : '';
+      const key = route ? route.tour?.id ?? [route.fromId, route.toId].join('→') : '';
       if (key === lastRouteKey) return;
       lastRouteKey = key;
 
-      while (routeGroup.children.length > 0) routeGroup.remove(routeGroup.children[0]);
+      for (const child of [...routeGroup.children]) {
+        routeGroup.remove(child);
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          child.material.dispose();
+        }
+      }
       routeCurve = null;
       routeBeacon = null;
 
       if (!route || route.points.length < 2) return;
-      // Crisp piecewise-linear corner rounding so 3D route ribbon NEVER bows out into corners/walls!
-      const vecs: THREE.Vector3[] = [];
-      for (let i = 0; i < route.points.length; i++) {
-        const cur = new THREE.Vector3(route.points[i][0], 0.42, route.points[i][2]);
-        if (i > 0 && i < route.points.length - 1) {
-          const prev = new THREE.Vector3(route.points[i - 1][0], 0.42, route.points[i - 1][2]);
-          const next = new THREE.Vector3(route.points[i + 1][0], 0.42, route.points[i + 1][2]);
-          const dPrev = cur.distanceTo(prev);
-          const dNext = cur.distanceTo(next);
-          if (dPrev > 1.8 && dNext > 1.8) {
-            vecs.push(cur.clone().lerp(prev, Math.min(0.25, 1.1 / dPrev)));
-            vecs.push(cur);
-            vecs.push(cur.clone().lerp(next, Math.min(0.25, 1.1 / dNext)));
-            continue;
-          }
+      // Walking and drawing follow the same segments.
+      const path = new THREE.CurvePath<THREE.Vector3>();
+      for (let i = 1; i < route.points.length; i++) {
+        const [ax, , az] = route.points[i - 1];
+        const [bx, , bz] = route.points[i];
+        if (ax !== bx || az !== bz) {
+          path.add(new THREE.LineCurve3(new THREE.Vector3(ax, 0.42, az), new THREE.Vector3(bx, 0.42, bz)));
         }
-        vecs.push(cur);
       }
-      routeCurve = new THREE.CatmullRomCurve3(vecs, false, 'centripetal', 0.15);
+      if (!path.curves.length) return;
+      routeCurve = path;
+      const tubeSegments = Math.max(40, Math.ceil(path.getLength() * 2));
       routeGroup.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(routeCurve, 72, 0.28, 10, false),
+          new THREE.TubeGeometry(routeCurve, tubeSegments, 0.28, 10, false),
           new THREE.MeshBasicMaterial({ color: '#34d399' })
         )
       );
       routeGroup.add(
         new THREE.Mesh(
-          new THREE.TubeGeometry(routeCurve, 72, 0.56, 10, false),
+          new THREE.TubeGeometry(routeCurve, tubeSegments, 0.56, 10, false),
           new THREE.MeshBasicMaterial({
             color: '#10b981',
             transparent: true,
@@ -1023,8 +1034,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     };
 
     const resolveStreetCollision = (nx: number, nz: number, radius = 0.82): [number, number] => {
-      let cx = THREE.MathUtils.clamp(nx, -42.2, 41.5);
-      let cz = THREE.MathUtils.clamp(nz, -42.5, 47.5);
+      let [cx, cz] = constrainToPark(nx, nz);
 
       const pushOutOfBox = (b: SolidBoxObstacle) => {
         const halfW = b.hw + radius;
@@ -1058,7 +1068,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         }
       };
 
-      // Two relaxation passes guarantee clean corner sliding without penetration
+      // Two passes slide along neighboring obstacles.
       for (let pass = 0; pass < 2; pass++) {
         for (const b of world.obstacleBoxes) pushOutOfBox(b);
         if (interventionsGroup.visible && tanksPopup.visible) pushOutOfBox(tanksPopupBox);
@@ -1067,24 +1077,35 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         if (interventionsGroup.visible && neonCorridorGroup.visible) {
           for (const sc of signpostCircles) pushOutOfCircle(sc);
         }
-        cx = THREE.MathUtils.clamp(cx, -42.2, 41.5);
-        cz = THREE.MathUtils.clamp(cz, -42.5, 47.5);
+        [cx, cz] = constrainToPark(cx, cz);
       }
       return [cx, cz];
     };
 
     // ==================== ANIMATED 3D PEDESTRIAN FIGURES (260 VISITORS) ====================
     const CROWD_COUNT = 260;
-    const torsoGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.78, 7);
-    torsoGeo.translate(0, 0.42, 0);
-    const headGeo = new THREE.SphereGeometry(0.14, 8, 8);
-    headGeo.translate(0, 0.98, 0);
-    const crowdGeo = mergeGeometries([torsoGeo, headGeo]) ?? torsoGeo;
+    const personParts = [
+      new THREE.CylinderGeometry(0.21, 0.17, 0.62, 8).scale(1, 1, 0.59).translate(0, 1.13, 0),
+      new THREE.SphereGeometry(0.125, 8, 7).scale(0.86, 1.19, 0.9).translate(0, 1.55, 0),
+      new THREE.CylinderGeometry(0.081, 0.065, 0.79, 6).translate(-0.11, 0.42, 0.036),
+      new THREE.CylinderGeometry(0.081, 0.065, 0.79, 6).translate(0.11, 0.42, -0.04),
+      new THREE.CylinderGeometry(0.073, 0.052, 0.52, 6).rotateZ(-0.12).translate(-0.23, 1.06, -0.02),
+      new THREE.CylinderGeometry(0.073, 0.052, 0.52, 6).rotateZ(0.12).translate(0.23, 1.06, 0.02),
+    ];
+    const partColors = ['#dedede', '#dbc3a8', '#797c83', '#797c83', '#c7c7c7', '#c7c7c7'];
+    personParts.forEach((part, i) => {
+      const color = new THREE.Color(partColors[i]);
+      const vertices = part.attributes.position.count;
+      const colors = new Float32Array(vertices * 3);
+      for (let v = 0; v < vertices; v++) color.toArray(colors, v * 3);
+      part.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    });
+    const crowdGeo = mergeGeometries(personParts)!;
+    personParts.forEach((part) => part.dispose());
     const crowdMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.75,
-      emissive: new THREE.Color('#222222'),
-      emissiveIntensity: 0.35,
+      roughness: 0.84,
+      vertexColors: true,
     });
     const crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, CROWD_COUNT);
     crowdMesh.castShadow = true;
@@ -1118,6 +1139,8 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
     const colorWarm = new THREE.Color('#fde047');
     const colorColdFlow = new THREE.Color('#38bdf8');
     const colorDiverted = new THREE.Color('#34d399');
+    const wardrobe = ['#69777b', '#d0bfb0', '#5f5047', '#8d9999', '#948373', '#506270', '#b2a9a1', '#825a54']
+      .map((color) => new THREE.Color(color));
 
     // ==================== RAYCASTING CLICK SELECTION ====================
     const raycaster = new THREE.Raycaster();
@@ -1172,7 +1195,8 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
-      const dt = Math.min(clock.getDelta(), 0.05);
+      const frameDelta = clock.getDelta();
+      const dt = Math.min(frameDelta, 0.05);
       const elapsed = clock.elapsedTime;
 
       const snap = snapshotRef.current;
@@ -1188,9 +1212,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
       // 1) Street Roam Mode (Burger Mascot WASD / Auto-Walk) vs Bird's-Eye Camera
       if (isRoam) {
+        const firstPersonView = firstPersonRef.current;
         controls.enabled = false;
         ps.wasRoam = true;
-        playerMascot.root.visible = !firstPersonRef.current;
+        playerMascot.root.visible = !firstPersonView;
 
         let moveX = 0;
         let moveZ = 0;
@@ -1219,7 +1244,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
               moveZ /= len;
             }
             const sprint = roamKeys.has('ShiftLeft') || roamKeys.has('ShiftRight');
-            const walkSpeed = sprint ? 15.5 : 9.8;
+            const walkSpeed = firstPersonView ? (sprint ? 3.8 : 1.68) : (sprint ? 15.5 : 9.8);
             const [cx, cz] = resolveStreetCollision(
               ps.pos.x + moveX * walkSpeed * dt,
               ps.pos.z + moveZ * walkSpeed * dt
@@ -1238,8 +1263,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
               const a = pts[ps.autoSegIdx];
               const b = pts[ps.autoSegIdx + 1];
               const segDist = Math.max(0.1, Math.hypot(b[0] - a[0], b[2] - a[2]));
-              const autoSpeed = 11.2;
-              ps.autoSegT += (autoSpeed * dt) / segDist;
+              const autoSpeed = firstPersonView ? 3.35 : 17;
+              // Route-following stays on modeled segments, so it can advance
+              // at low frame rates without using the tighter manual movement step.
+              ps.autoSegT += (autoSpeed * Math.min(frameDelta, 0.25)) / segDist;
               if (ps.autoSegT >= 1) {
                 ps.autoSegIdx++;
                 ps.autoSegT = 0;
@@ -1266,7 +1293,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
                 let yawDiff = desiredYaw - ps.yaw;
                 while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
                 while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-                ps.yaw += yawDiff * 0.06;
+                ps.yaw += yawDiff * (1 - Math.exp(-5 * frameDelta));
               }
             } else {
               ps.autoWalking = false;
@@ -1279,13 +1306,15 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         playerMascot.updateAnimation(elapsed, speedRatio);
 
         // Position 3rd-person over-shoulder or 1st-person street-level camera
-        if (firstPersonRef.current) {
-          const eyePos = new THREE.Vector3(ps.pos.x, 1.75, ps.pos.z);
-          camera.position.lerp(eyePos, 0.35);
+        if (firstPersonView) {
+          const eyePos = new THREE.Vector3(ps.pos.x, 1.68, ps.pos.z);
+          if (camera.position.distanceToSquared(eyePos) > 56) camera.position.copy(eyePos);
+          else camera.position.lerp(eyePos, 1 - Math.exp(-22 * frameDelta));
+          const forward = 10 * Math.cos(ps.pitch);
           const lookAtPt = new THREE.Vector3(
-            ps.pos.x - Math.sin(ps.yaw) * 12,
-            1.75 - Math.sin(ps.pitch) * 7,
-            ps.pos.z - Math.cos(ps.yaw) * 12
+            camera.position.x - Math.sin(ps.yaw) * forward,
+            camera.position.y - Math.sin(ps.pitch) * 10,
+            camera.position.z - Math.cos(ps.yaw) * forward
           );
           camera.lookAt(lookAtPt);
         } else {
@@ -1335,25 +1364,22 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
             lastNearStoreId = null;
             onNearStoreRef.current?.(null);
           }
-          cameraGoalRef.current = {
-            pos: new THREE.Vector3(...CAMERA_PRESETS.overview.pos),
-            target: new THREE.Vector3(...CAMERA_PRESETS.overview.target),
-            active: true,
-          };
         }
 
         if (droneCruiseRef.current) {
           droneAngle += dt * 0.16;
-          const radius = 84;
+          const [x, , z] = CAMERA_PRESETS.overview.target;
+          const radius = 345;
           camera.position.set(
-            Math.sin(droneAngle) * radius,
-            44 + Math.sin(droneAngle * 2) * 8,
-            Math.cos(droneAngle) * radius
+            x + Math.sin(droneAngle) * radius,
+            246 + Math.sin(droneAngle * 2) * 23,
+            z + Math.cos(droneAngle) * radius
           );
-          controls.target.lerp(new THREE.Vector3(2, 6, 0), 0.05);
+          controls.target.lerp(new THREE.Vector3(x, 6, z), 0.05);
         } else if (cameraGoalRef.current.active) {
-          camera.position.lerp(cameraGoalRef.current.pos, 0.16);
-          controls.target.lerp(cameraGoalRef.current.target, 0.16);
+          const portion = 1 - Math.exp(-9 * frameDelta);
+          camera.position.lerp(cameraGoalRef.current.pos, portion);
+          controls.target.lerp(cameraGoalRef.current.target, portion);
           if (
             camera.position.distanceTo(cameraGoalRef.current.pos) < 0.25 &&
             controls.target.distanceTo(cameraGoalRef.current.target) < 0.25
@@ -1368,27 +1394,31 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
 
       // 2) Continuous Physical Sky, Sun, IBL & Bloom Lighting Interpolation
       const lit = sampleLighting(curHour);
-      skyUniforms.uTopColor.value.lerp(lit.skyTop, 0.08);
-      skyUniforms.uHorizonColor.value.lerp(lit.skyHorizon, 0.08);
-      skyUniforms.uSunColor.value.lerp(lit.sunGlow, 0.08);
-      skyUniforms.uSunDir.value.lerp(lit.sunPos.clone().normalize(), 0.08);
+      const sky = outdoorSky.uniforms;
+      sky.top.value.lerp(lit.skyTop, 0.08);
+      sky.horizon.value.lerp(lit.fog, 0.08);
+      sky.sunColor.value.lerp(lit.sunGlow, 0.08);
+      sky.sunDir.value.lerp(lit.sunPos.clone().normalize(), 0.08);
+      sky.daylight.value = THREE.MathUtils.lerp(sky.daylight.value, 1 - lit.nightFactor, 0.08);
+      outdoorSky.dome.position.copy(camera.position);
+      fog.color.lerp(lit.fog, 0.08);
+      // Move the haze beyond the park as the camera rises into the overview.
+      const aerialFogOffset = Math.max(0, camera.position.y - 50) * 1.2;
+      fog.near = THREE.MathUtils.lerp(fog.near, 255 + aerialFogOffset, 0.08);
+      fog.far = THREE.MathUtils.lerp(fog.far, 240 + aerialFogOffset + 1 / lit.fogDensity, 0.08);
 
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.lerp(lit.fog, 0.08);
-        scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, lit.fogDensity, 0.08);
-      }
-
-      sunLight.position.lerp(lit.sunPos, 0.08);
+      sunLight.position.lerp(lit.sunPos.clone().multiplyScalar(5), 0.08);
       sunLight.color.lerp(lit.sunColor, 0.08);
       sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, lit.sunInt, 0.08);
 
       hemiLight.color.lerp(lit.hemiSky, 0.08);
       hemiLight.groundColor.lerp(lit.hemiGround, 0.08);
+      fillLight.intensity = 0.26 - lit.nightFactor * 0.17;
       hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, lit.hemiInt, 0.08);
 
       scene.environmentIntensity = THREE.MathUtils.lerp(
         scene.environmentIntensity,
-        0.58 - lit.nightFactor * 0.22,
+        0.48 - lit.nightFactor * 0.41,
         0.08
       );
       renderer.toneMappingExposure = THREE.MathUtils.lerp(
@@ -1404,10 +1434,10 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       world.redLanternMat.emissiveIntensity = 0.25 + nf * 1.5;
       world.chimneyBeaconMat.color.setHex(Math.sin(elapsed * 4.5) > 0 ? 0xff3b30 : 0x7f1d1d);
       world.chimneyUplights.forEach((l) => {
-        l.intensity = nf * 42;
+        l.intensity = nf * 22;
       });
       world.chimneyWashMats.forEach((m) => {
-        m.opacity = nf * 0.26;
+        m.opacity = nf * 0.036;
       });
       world.streetLampLights.forEach((l) => {
         l.intensity = nf * 24;
@@ -1492,7 +1522,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       // 5) Heatmap (tastefully restrained in daytime, vibrant glow at dusk/night)
       heatPlane.visible = curLayers.heatmap;
       (heatPlane.material as THREE.MeshBasicMaterial).opacity = 0.30 + nf * 0.32;
-      const heatSig = `${snap.hour}-${mode}-${activeParams.neonWayfinding}-${activeParams.crossCoupon}-${activeParams.popupAnchor}-${activeParams.nightExtension}`;
+      const heatSig = `${snap.hour}-${snap.trafficProfile}-${mode}-${activeParams.neonWayfinding}-${activeParams.crossCoupon}-${activeParams.popupAnchor}-${activeParams.nightExtension}`;
       if (heatSig !== lastHeatSig) {
         lastHeatSig = heatSig;
         redrawHeatmap(snap, mode);
@@ -1572,11 +1602,17 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
           let px = THREE.MathUtils.lerp(a[0], b[0], ag.t) + perpX * ag.laneOffset;
           let pz = THREE.MathUtils.lerp(a[2], b[2], ag.t) + perpZ * ag.laneOffset;
 
-          // Dynamic pedestrian yielding around Burger Mascot so characters NEVER walk through each other!
+          // Let pedestrians yield to the player and keep the first-person lens clear.
           if (isRoam) {
             const dxP = px - ps.pos.x;
             const dzP = pz - ps.pos.z;
             const distP = Math.hypot(dxP, dzP);
+            if (firstPersonRef.current && distP < 3.4 && !curLayers.heatmap) {
+              dummy.scale.setScalar(0);
+              dummy.updateMatrix();
+              crowdMesh.setMatrixAt(i, dummy.matrix);
+              continue;
+            }
             const avoidRadius = 2.75;
             if (distP < avoidRadius) {
               if (distP < 0.001) {
@@ -1591,12 +1627,13 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
             }
           }
 
-          dummy.position.set(px, 0.14 + Math.abs(Math.sin(elapsed * 7 + i)) * 0.08, pz);
+          dummy.position.set(px, 0.1 + Math.abs(Math.sin(elapsed * 7 + i)) * 0.03, pz);
           dummy.rotation.y = Math.atan2(segDx * ag.dir, segDz * ag.dir);
-          dummy.scale.set(1, 1, 1);
+          const size = 0.89 + (i % 8) * 0.024;
+          dummy.scale.setScalar(size);
           dummy.updateMatrix();
           crowdMesh.setMatrixAt(i, dummy.matrix);
-          crowdMesh.setColorAt(i, particleColor);
+          crowdMesh.setColorAt(i, curLayers.heatmap ? particleColor : wardrobe[i % wardrobe.length]);
         }
         crowdMesh.instanceMatrix.needsUpdate = true;
         if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
@@ -1611,10 +1648,12 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
         const w = renderer.domElement.clientWidth;
         const h = renderer.domElement.clientHeight;
         const nextLabels: ProjectedLabel[] = [];
+        const showLabels = curLayers.labels && (isRoam ? !firstPersonRef.current : controls.getDistance() > 33);
         for (const sc of snap.stores) {
           const anchor = world.storeLabelAnchors[sc.store.id].clone();
+          const outsideCloseup = anchor.distanceToSquared(camera.position) > 64;
           anchor.project(camera);
-          const visible = anchor.z > -1 && anchor.z < 1 && curLayers.labels;
+          const visible = showLabels && outsideCloseup && anchor.z > -1 && anchor.z < 1;
           const m = mode === 'baseline' ? sc.currentBaseline : sc.currentSimulated;
           nextLabels.push({
             id: sc.store.id,
@@ -1646,7 +1685,7 @@ export const OilFactoryScene: React.FC<OilFactorySceneProps> = ({
       controls.removeEventListener('start', cancelAutoMotion);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       controls.dispose();
-      envRT.dispose();
+      outdoorSky.dispose();
       pmrem.dispose();
       composer.dispose();
       renderer.dispose();

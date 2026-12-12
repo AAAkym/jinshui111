@@ -1,4 +1,5 @@
-import { HOURS, STORES, STORE_MAP, STREET_WAYPOINTS, type StoreNode, type StoreZone } from '../data/oilFactoryData';
+import { HOURS, PARK_ENTRANCES, STORES, STORE_MAP, STREET_WAYPOINTS, type StoreNode, type StoreZone } from '../data/oilFactoryData';
+import type { TrafficProfile } from '../data/parkPlanning';
 import { POINT_OPERATIONS, type PointIntervention } from '../data/pointOperations';
 import { BASELINE_PARAMS, RECOMMENDED_PARAMS, findParkRoute, runSimulation, type SimParams, type StoreHourlyMetrics } from './simulation';
 
@@ -45,6 +46,7 @@ export function diagnosePoint(
   store: StoreNode,
   hour: number,
   visible?: { metrics: StoreHourlyMetrics; label: string },
+  trafficProfile: TrafficProfile = 'regular',
 ): PointDiagnosis | null {
   const profile = POINT_OPERATIONS[store.id];
   if (!profile) return null;
@@ -52,12 +54,12 @@ export function diagnosePoint(
   const storeIndex = STORES.findIndex((point) => point.id === store.id);
   if (storeIndex < 0) return null;
 
-  const baseline = runSimulation(hour, BASELINE_PARAMS).stores[storeIndex];
+  const baseline = runSimulation(hour, BASELINE_PARAMS, trafficProfile).stores[storeIndex];
   const now = baseline.currentBaseline;
   const current = visible?.metrics ?? now;
   const peakIndex = store.baselinePassersby.indexOf(Math.max(...store.baselinePassersby));
   const peakHour = HOURS[peakIndex];
-  const peakBase = hour === peakHour ? now : runSimulation(peakHour, BASELINE_PARAMS).stores[storeIndex].currentBaseline;
+  const peakBase = hour === peakHour ? now : runSimulation(peakHour, BASELINE_PARAMS, trafficProfile).stores[storeIndex].currentBaseline;
 
   const isQueueSource = Boolean(store.queueSpilloverSource);
   const isHotspot = store.zone === 'hotspot';
@@ -70,8 +72,8 @@ export function diagnosePoint(
       nightExtension: intervention === 'extension',
       popupAnchor: intervention === 'anchor' ? store.popupZone : 'none',
     };
-    const comparison = runSimulation(hour, params).stores[storeIndex];
-    const peak = hour === peakHour ? comparison.currentSimulated : runSimulation(peakHour, params).stores[storeIndex].currentSimulated;
+    const comparison = runSimulation(hour, params, trafficProfile).stores[storeIndex];
+    const peak = hour === peakHour ? comparison.currentSimulated : runSimulation(peakHour, params, trafficProfile).stores[storeIndex].currentSimulated;
     const entryLoss = Math.max(0, baseline.dailyBaselineEntries - comparison.dailySimulatedEntries);
     const score = isQueueSource
       ? (peakBase.waitMins - peak.waitMins) * 4 - entryLoss * 0.1
@@ -84,7 +86,12 @@ export function diagnosePoint(
   const recommendation = expanded.score > pilot.score ? expanded : pilot;
   const { params, comparison, peak } = recommendation;
 
-  const gate = findParkRoute('GATE', store.id);
+  const gate = Object.keys(PARK_ENTRANCES)
+    .flatMap((entrance) => {
+      const route = findParkRoute(entrance, store.id);
+      return route ? [route] : [];
+    })
+    .sort((a, b) => a.distanceMeters - b.distanceMeters)[0];
   const waypoint = STREET_WAYPOINTS.find((point) => point.id === store.waypointId);
   const neighbors = STORES.flatMap((other) => {
     if (other.id === store.id) return [];
@@ -93,13 +100,14 @@ export function diagnosePoint(
   }).sort((a, b) => a.distance - b.distance).slice(0, 2);
   const source = STORES.find((other) => other.diversionPartnerId === store.id);
   const target = store.diversionPartnerId ? STORE_MAP[store.diversionPartnerId] : undefined;
+  const visitLabel = store.isLandmark ? '到访' : '进店';
 
   const metrics = [
-    compare(`${hour}:00 过店客流`, now.passersby, comparison.currentSimulated.passersby, ' 人/小时'),
-    compare('全天模拟进店', baseline.dailyBaselineEntries, comparison.dailySimulatedEntries, ' 人次'),
-    compare('全天有效进店率', baseline.dailyBaselineEntryRate, comparison.dailySimulatedEntryRate, '%'),
+    compare(`${hour}:00 经过客流`, now.passersby, comparison.currentSimulated.passersby, ' 人/小时'),
+    compare(`全天模拟${visitLabel}`, baseline.dailyBaselineEntries, comparison.dailySimulatedEntries, ' 人次'),
+    compare(`全天有效${visitLabel}率`, baseline.dailyBaselineEntryRate, comparison.dailySimulatedEntryRate, '%'),
   ];
-  if (isHotspot || peakBase.waitMins > 0) {
+  if (!store.isLandmark && (isHotspot || peakBase.waitMins > 0)) {
     metrics.push(compare(`${peakHour}:00 等位`, peakBase.waitMins, peak.waitMins, ' 分钟'));
   }
 
@@ -108,7 +116,7 @@ export function diagnosePoint(
   if (params.nightExtension) scenarioOptions.push('开启延时');
   if (params.popupAnchor !== 'none') scenarioOptions.push('开启活动锚点');
 
-  const access = gate ? `南门步行约 ${gate.distanceMeters} 米 / ${gate.walkMinutes} 分钟。` : '';
+  const access = gate ? `${gate.fromLabel}模型步行约 ${gate.distanceMeters} 米 / ${gate.walkMinutes} 分钟。` : '';
   const nearby = neighbors.length ? ` 邻近点位 ${neighbors.map((item) => `${item.name}（${item.distance} 米）`).join('、')}。` : '';
   const collaboration = source
     ? `承接 ${source.shortName} 等位分流。核对目标店开门时间与顾客返场窗口。`
@@ -117,7 +125,12 @@ export function diagnosePoint(
       : `可与 ${neighbors.map((item) => item.name).join('、')} 串联；观察相邻点位的实际到达与停留。`;
   const priority = isQueueSource ? '峰时等位与进店留存' : isHotspot ? '峰时疏流与进店留存' : '全天有效进店人次';
   const scenarioNote = `离线引擎按${priority}比较两档试点强度。表中结果仅对应已建模的改造参数。`;
-  const summary = `${hour}:00 ${visible?.label ?? '基准'} · 过店 ${current.passersby} 人/小时 · ${current.isOpen ? `有效进店 ${current.entries} 人${current.waitMins ? ` · 等位约 ${current.waitMins} 分钟` : ''}` : '当前未营业'}`;
+  const activeSummary = current.isOpen ? `${visitLabel} ${current.entries} 人` : '模型时段外';
+  const queueSummary = current.waitMins ? ` · 等位约 ${current.waitMins} 分钟` : '';
+  const summary = `${hour}:00 ${visible?.label ?? '基准'} · 经过 ${current.passersby} 人/小时 · ${activeSummary}${queueSummary}`;
+  const capacity = store.isLandmark
+    ? `模型参观窗口 ${store.openFrom}:00–${store.openTo}:00，参观承载 ${store.capacity} 人/小时。`
+    : `模型营业窗口 ${store.openFrom}:00–${store.openTo}:00，承载 ${store.capacity} 人/小时，客单假设 ¥${store.avgTicket}。`;
 
   return {
     store,
@@ -126,10 +139,10 @@ export function diagnosePoint(
     summary,
     pain: profile.pain,
     dimensions: [
-      { label: '客流与峰谷', detail: `基准全天有效进店率 ${baseline.dailyBaselineEntryRate}%。过店峰值在 ${peakHour}:00，约 ${peakBase.passersby} 人/小时。` },
+      { label: '客流与峰谷', detail: `基准全天有效${visitLabel}率 ${baseline.dailyBaselineEntryRate}%。经过客流峰值在 ${peakHour}:00，约 ${peakBase.passersby} 人/小时。` },
       { label: '区位与可达性', detail: `${ZONE_LABELS[store.zone]}，接入${waypoint?.label ?? '园区步行路网'}。${access}${nearby}` },
       { label: '周边环境', detail: profile.environment },
-      { label: '营业与承载', detail: `模型营业区间 ${store.openFrom}:00–${store.openTo}:00，设置承载 ${store.capacity} 人/小时，客单假设 ¥${store.avgTicket}。${hour}:00 ${now.isOpen ? `模拟等位约 ${now.waitMins} 分钟。` : '点位未营业。'}` },
+      { label: '开放与承载', detail: capacity },
       { label: '邻店与联动', detail: collaboration },
     ],
     actions: profile.actions,

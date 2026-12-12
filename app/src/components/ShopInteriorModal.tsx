@@ -30,6 +30,7 @@ interface ShopInteriorModalProps {
   voucher?: QueueVoucher;
   onCloseToStreet: () => void;
   onTakeQueueAndWalkToPartner: (hotStoreId: QueueSource) => void;
+  queueNotice?: string | null;
   onRedeem: (storeId: string, code: string, itemPrice: number) => void;
   onReturnToSource?: () => void;
 }
@@ -92,6 +93,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
   voucher,
   onCloseToStreet,
   onTakeQueueAndWalkToPartner,
+  queueNotice,
   onRedeem,
   onReturnToSource,
 }) => {
@@ -233,7 +235,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
       color: '#fef3c7',
       glow: '#f97316',
       fontSize: 40,
-      subtext: `${store.category} · 1952油化厂实景空间`,
+      subtext: store.category + ' · 1952油化厂',
     });
     const signBoard = new THREE.Mesh(
       new THREE.BoxGeometry(5.6, 1.2, 0.14),
@@ -536,13 +538,13 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
           <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-amber-400/35 bg-slate-950/80 px-3 py-2 backdrop-blur-md">
             <div className="flex items-center gap-2">
               <span className="rounded bg-amber-500/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
-                {store.code} · 3D 室内实景漫游
+                {store.code} · 3D 室内漫游
               </span>
               <span className="text-xs font-bold text-white">{store.name}</span>
             </div>
             <div className="mt-0.5 text-[10px] text-slate-300">
               按 <kbd className="rounded bg-slate-800 px-1 text-amber-200">W A S D</kbd>{' '}
-              控制汉堡萌宠在店内走动 · 鼠标拖动环视货架与吧台
+              控制汉堡萌宠走动 · 鼠标拖动环视
             </div>
           </div>
 
@@ -558,7 +560,12 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
         </div>
 
         {/* Right: Storekeeper Dialogue, Menu/Crafts & Closed-Loop Voucher Redemption */}
-        <div className="flex min-h-0 w-full flex-col justify-between border-t border-slate-800 bg-slate-900/95 p-4 md:w-[356px] md:border-l md:border-t-0">
+        {store.isLandmark ? (
+          <aside className="w-full overflow-y-auto border-slate-800 bg-slate-900/95 p-4 md:w-[356px] md:border-l">
+            <h2 className="text-sm font-semibold text-amber-300">{store.name}</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-200">{store.description}</p>
+          </aside>
+        ) : <div className="flex min-h-0 w-full flex-col justify-between border-t border-slate-800 bg-slate-900/95 p-4 md:w-[356px] md:border-l md:border-t-0">
           <div className="space-y-3 overflow-y-auto pr-0.5">
             <div className="flex items-center justify-between">
               <span className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
@@ -644,6 +651,9 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
 
           {/* Bottom Action CTA Buttons */}
           <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+            {store.queueSpilloverSource && queueNotice && (
+              <p role="status" className="text-xs text-amber-200">{queueNotice}</p>
+            )}
             {onReturnToSource && (
               <button
                 type="button"
@@ -689,7 +699,7 @@ export const ShopInteriorModal: React.FC<ShopInteriorModalProps> = ({
               )}
             </button>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

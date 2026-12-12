@@ -1,20 +1,22 @@
 import * as THREE from 'three';
-import { STORES } from '../data/oilFactoryData';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { PARK_ENTRANCES, STORES, STREET_EDGES, STREET_WAYPOINTS, type ParkEntrance } from '../data/oilFactoryData';
+import { PARK_DISTRICTS } from '../data/parkPlanning';
+import { addBrickWalkway, addStreetShop, buildFactoryExterior, buildParkEntrance } from './streetArchitecture';
+import { buildStreetFixtures } from './streetFixtures';
+import { CHIMNEY_POSITION, FACTORY_ROOFS, PARK_OUTLINES, PUBLIC_PLAZAS, RAIL_CENTERLINE, SITE_STREETS, sitePosition, type SitePoint } from '../data/parkSite';
 import {
-  createClockFaceTexture,
   createContactAOTexture,
   createCorrugatedRoofPBR,
-  createFoliageCanopyTexture,
-  createGrainSiloPBR,
   createIndustrialWindowTexture,
-  createRustTankPBR,
+  createPaintedLettering,
+  createResidentialFacadeTexture,
   createSignTexture,
-  createSovietBrickPBR,
-  createUrbanGroundPBR,
   createWeatheredConcretePBR,
   createWoodPlanksPBR,
-  createZhengzhouIvyWallTexture,
 } from './textures';
+import { brickBox, loadSiteSurfaces, planarUV, scaleUV, weatherPaving } from './siteSurfaces';
+import { buildZhengzhouWall } from './zhengzhouWall';
 
 export interface SolidBoxObstacle {
   cx: number;
@@ -91,43 +93,51 @@ function createSycamoreTree(
   const g = new THREE.Group();
 
   // Square stone tree-pit curb + dark soil grate at base
-  const curb = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.22, 1.45), curbMat);
-  curb.position.y = 0.11;
+  const curb = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.11, 1.32), curbMat);
+  curb.position.y = 0.055;
   curb.receiveShadow = true;
   g.add(curb);
   const soil = new THREE.Mesh(
-    new THREE.BoxGeometry(1.15, 0.24, 1.15),
+    new THREE.BoxGeometry(1.15, 0.118, 1.15),
     new THREE.MeshStandardMaterial({ color: '#292018', roughness: 0.98 })
   );
-  soil.position.y = 0.12;
+  soil.position.y = 0.059;
   g.add(soil);
 
   // Tapered main trunk
-  const trunkH = 3.0 * scale;
+  const trunkH = 3.15 * scale;
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.17 * scale, 0.34 * scale, trunkH, 8),
+    scaleUV(new THREE.CylinderGeometry(0.14 * scale, 0.31 * scale, trunkH, 12), 2, 2.1),
     trunkMat
   );
   trunk.position.y = trunkH / 2;
   trunk.castShadow = true;
   g.add(trunk);
 
-  // 4 forked main limbs reaching up into canopy
-  for (let b = 0; b < 4; b++) {
-    const a = (b / 4) * Math.PI * 2 + seed * 0.7;
-    const limb = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07 * scale, 0.14 * scale, 1.8 * scale, 6),
-      trunkMat
-    );
-    limb.position.set(Math.cos(a) * 0.45 * scale, trunkH + 0.55 * scale, Math.sin(a) * 0.45 * scale);
-    limb.rotation.z = -Math.cos(a) * 0.52;
-    limb.rotation.x = Math.sin(a) * 0.52;
-    limb.castShadow = true;
-    g.add(limb);
+  const limbDirection = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  function branch(from: THREE.Vector3, to: THREE.Vector3, radius: number, tip: number) {
+    const length = from.distanceTo(to);
+    const wood = new THREE.Mesh(scaleUV(new THREE.CylinderGeometry(tip, radius, length, 8), 1, length), trunkMat);
+    wood.position.copy(from).lerp(to, 0.5);
+    wood.quaternion.setFromUnitVectors(up, limbDirection.subVectors(to, from).normalize());
+    wood.castShadow = wood.receiveShadow = true;
+    g.add(wood);
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.39996 + seed * 0.7;
+    const spread = (0.79 + (i % 3) * 0.18) * scale;
+    const root = new THREE.Vector3(0, trunkH - (0.21 + i % 3 * 0.16) * scale, 0);
+    const joint = new THREE.Vector3(Math.cos(a) * spread * 0.55, trunkH + 0.45 * scale, Math.sin(a) * spread * 0.55);
+    branch(root, joint, 0.117 * scale, 0.074 * scale);
+    branch(joint, new THREE.Vector3(Math.cos(a) * spread, trunkH + (1.3 + (i % 3) * 0.32) * scale, Math.sin(a) * spread), 0.07 * scale, 0.025 * scale);
+    branch(joint, new THREE.Vector3(Math.cos(a + 0.51) * spread * 1.55, trunkH + 1.05 * scale, Math.sin(a + 0.51) * spread * 1.55), 0.055 * scale, 0.018 * scale);
   }
 
-  // 14 intersecting angled alpha-cutout lacy leaf-cluster bough cards
-  const boughGeo = new THREE.PlaneGeometry(3.3 * scale, 2.9 * scale);
+  const boughGeo = new THREE.PlaneGeometry(4.0 * scale, 3.55 * scale, 4, 3);
+  const leafVerts = boughGeo.attributes.position;
+  for (let i = 0; i < leafVerts.count; i++) leafVerts.setZ(i, Math.cos(leafVerts.getX(i) / scale) * 0.29 * scale);
+  boughGeo.computeVertexNormals();
   const boughOffsets: [number, number, number, number, number, number][] = [
     [0, trunkH + 1.9 * scale, 0, 0.35, 0.2, 0.1],
     [0, trunkH + 1.9 * scale, 0, -0.35, 1.25, -0.1],
@@ -181,7 +191,8 @@ function createGableRoof(
   width: number,
   ridgeHeight: number,
   length: number,
-  mat: THREE.Material
+  mat: THREE.Material,
+  gableMat: THREE.Material,
 ): THREE.Mesh {
   const shape = new THREE.Shape();
   shape.moveTo(-width / 2, 0);
@@ -191,9 +202,15 @@ function createGableRoof(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: length,
     bevelEnabled: false,
+    UVGenerator: {
+      generateTopUV: (_geometry, vertices, a, b, c) => [a, b, c].map((i) =>
+        new THREE.Vector2(vertices[i * 3] / 1.25, vertices[i * 3 + 1] / 0.95)),
+      generateSideWallUV: (_geometry, vertices, a, b, c, d) => [a, b, c, d].map((i) =>
+        new THREE.Vector2(vertices[i * 3 + 2] / 2, vertices[i * 3] / 1.8)),
+    },
   });
   geo.translate(0, 0, -length / 2);
-  const mesh = new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(geo, [gableMat, mat]);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -217,22 +234,14 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   scene.add(nightGlowGroup);
 
   // ==================== SHARED PBR MATERIALS ====================
-  const groundPBR = createUrbanGroundPBR();
-  const brickClassic = createSovietBrickPBR({ baseHex: '#9d4330', wainscot: true, ivy: false, repeatX: 2, repeatY: 1 });
-  const brickIvy = createSovietBrickPBR({ baseHex: '#96402e', wainscot: true, ivy: true, repeatX: 2, repeatY: 1 });
-  const brickTall = createSovietBrickPBR({ baseHex: '#8d3a2c', wainscot: true, ivy: true, repeatX: 2, repeatY: 2 });
-  const brickChimney = createSovietBrickPBR({ baseHex: '#9e4431', wainscot: false, ivy: false, stuccoPatches: false, repeatX: 3, repeatY: 5 });
+  const surfaces = loadSiteSurfaces();
+  const roofVaultPBR = createCorrugatedRoofPBR('#5c5f56', '#4d5048', 1, 1);
 
-  const roofGreyPBR = createCorrugatedRoofPBR('#4c5563', '#2e3540', 6, 8);
-  const roofTerraPBR = createCorrugatedRoofPBR('#c75233', '#8c311c', 4, 4);
-  const roofSkyBluePBR = createCorrugatedRoofPBR('#7fb7df', '#4d87b3', 6, 5);
-
-  const winRectTex = createIndustrialWindowTexture(false, '#ffd479');
-  const winArchTex = createIndustrialWindowTexture(true, '#ffc864');
+  const winRectTex = createIndustrialWindowTexture(false, '#ffd479', false);
+  const winArchTex = createIndustrialWindowTexture(true, '#ffc864', false);
   const woodPlanksPBR = createWoodPlanksPBR(3, 3);
   const concreteGreyPBR = createWeatheredConcretePBR('#9aa1aa', 2, 2);
   const concreteWhitePBR = createWeatheredConcretePBR('#dfe3e8', 2, 2);
-  const foliageTex = createFoliageCanopyTexture();
   const contactAOTex = createContactAOTexture();
 
   const matContactAO = new THREE.MeshBasicMaterial({
@@ -241,34 +250,16 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     opacity: 0.68,
     depthWrite: false,
   });
-  const matLeafBough = new THREE.MeshStandardMaterial({
-    map: foliageTex,
-    alphaTest: 0.36,
-    side: THREE.DoubleSide,
-    roughness: 0.86,
-    metalness: 0.02,
-  });
+  const matLeafBough = surfaces.leaves;
 
-  const matGround = new THREE.MeshStandardMaterial({
-    map: groundPBR.map,
-    bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.14,
-    roughness: 0.88,
-    metalness: 0.06,
-  });
-  const matAsphaltRoad = new THREE.MeshStandardMaterial({
-    map: groundPBR.map,
-    color: '#7c828d',
-    bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.12,
-    roughness: 0.74,
-    metalness: 0.12,
-  });
+  const matGround = surfaces.aggregate.clone();
+  matGround.color.set('#bac1b2');
+  weatherPaving(matGround);
+  const matAsphaltRoad = surfaces.aggregate;
   const matBrickWalk = new THREE.MeshStandardMaterial({
-    map: brickClassic.map,
-    color: '#c98e7b',
-    bumpMap: brickClassic.bumpMap,
-    bumpScale: 0.08,
+    map: surfaces.paving.map,
+    normalMap: surfaces.paving.normalMap,
+    color: '#9b8a7b',
     roughness: 0.86,
   });
   const matTimberDeck = new THREE.MeshStandardMaterial({
@@ -278,32 +269,9 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     roughness: 0.85,
     metalness: 0.04,
   });
-  const matBrickClassic = new THREE.MeshStandardMaterial({
-    map: brickClassic.map,
-    bumpMap: brickClassic.bumpMap,
-    bumpScale: 0.16,
-    roughness: 0.86,
-    metalness: 0.04,
-  });
-  const matBrickIvy = new THREE.MeshStandardMaterial({
-    map: brickIvy.map,
-    bumpMap: brickIvy.bumpMap,
-    bumpScale: 0.18,
-    roughness: 0.85,
-    metalness: 0.04,
-  });
-  const matBrickTall = new THREE.MeshStandardMaterial({
-    map: brickTall.map,
-    bumpMap: brickTall.bumpMap,
-    bumpScale: 0.16,
-    roughness: 0.85,
-  });
-  const matBrickChimney = new THREE.MeshStandardMaterial({
-    map: brickChimney.map,
-    bumpMap: brickChimney.bumpMap,
-    bumpScale: 0.18,
-    roughness: 0.84,
-  });
+  const matBrickClassic = surfaces.brick;
+  const matBrickDark = matBrickClassic.clone();
+  matBrickDark.color.set('#c5b9a7');
   const matWhiteStucco = new THREE.MeshStandardMaterial({
     map: concreteWhitePBR.map,
     bumpMap: concreteWhitePBR.bumpMap,
@@ -316,57 +284,60 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     bumpScale: 0.14,
     roughness: 0.86,
   });
-  const matRoofGrey = new THREE.MeshStandardMaterial({
-    map: roofGreyPBR.map,
-    bumpMap: roofGreyPBR.bumpMap,
-    bumpScale: 0.15,
-    roughness: 0.62,
-    metalness: 0.35,
-  });
-  const matRoofTerra = new THREE.MeshStandardMaterial({
-    map: roofTerraPBR.map,
-    bumpMap: roofTerraPBR.bumpMap,
-    bumpScale: 0.18,
-    roughness: 0.68,
-    metalness: 0.12,
-  });
-  const matRoofSkyBlue = new THREE.MeshStandardMaterial({
-    map: roofSkyBluePBR.map,
-    bumpMap: roofSkyBluePBR.bumpMap,
-    bumpScale: 0.2,
-    roughness: 0.34,
-    metalness: 0.62,
+  const matRoofGrey = surfaces.greyTile;
+  const matRoofTerra = surfaces.tile;
+  matRoofGrey.color.set('#b0b2aa');
+  matRoofTerra.color.set('#c18d76');
+  const matRoofVault = new THREE.MeshStandardMaterial({
+    map: roofVaultPBR.map,
+    bumpMap: roofVaultPBR.bumpMap,
+    bumpScale: 0.06,
+    roughness: 0.77,
+    metalness: 0.13,
   });
   const matBlackSteel = new THREE.MeshStandardMaterial({
     color: '#1f242c',
     roughness: 0.42,
     metalness: 0.78,
   });
-  const matRustSteel = new THREE.MeshStandardMaterial({
-    color: '#7c3f26',
-    bumpMap: groundPBR.bumpMap,
-    bumpScale: 0.12,
-    roughness: 0.62,
-    metalness: 0.58,
+  const matRustSteel = surfaces.rust;
+  const hallWindowMat = new THREE.MeshStandardMaterial({
+    map: winRectTex.map, color: '#babbb3', roughness: 0.62, metalness: 0.12,
   });
+  const facadeGlass = new THREE.MeshStandardMaterial({
+    map: winRectTex.map, color: '#c7d7db', roughness: 0.31, metalness: 0.12, envMapIntensity: 0.75,
+  });
+  const shopShowcase = {
+    pane: new THREE.MeshPhysicalMaterial({
+      color: '#c8d3cf', roughness: 0.19, reflectivity: 0.53, metalness: 0.14,
+      transparent: true, opacity: 0.18, depthWrite: false, envMapIntensity: 0.84,
+    }),
+    wall: new THREE.MeshStandardMaterial({
+      color: '#9d7157', map: concreteGreyPBR.map, bumpMap: concreteGreyPBR.bumpMap,
+      bumpScale: 0.09, emissive: '#ad632f', emissiveIntensity: 0.35, roughness: 0.89,
+    }),
+    pendant: new THREE.MeshStandardMaterial({
+      color: '#ffe6be', emissive: '#ffc585', emissiveIntensity: 0.62, roughness: 0.48,
+    }),
+    ceramics: new THREE.MeshStandardMaterial({
+      color: '#e8d3b5', emissive: '#715137', emissiveIntensity: 0.19, roughness: 0.56,
+    }),
+  };
+  const matStoneTrim = new THREE.MeshStandardMaterial({ color: '#8b8277', roughness: 0.92 });
   const matOrangeSteel = new THREE.MeshStandardMaterial({
     color: '#ea580c',
     roughness: 0.4,
     metalness: 0.55,
   });
-  const matGoldCrown = new THREE.MeshStandardMaterial({
-    color: '#eab308',
-    roughness: 0.28,
-    metalness: 0.85,
-  });
+  const pipeOuterMat = new THREE.MeshStandardMaterial({ color: '#a1a29f', roughness: 0.92, side: THREE.DoubleSide });
+  const pipeInnerWarmMat = new THREE.MeshStandardMaterial({ color: '#6e665d', roughness: 0.92, side: THREE.DoubleSide });
+  const pipeRimBlueMat = new THREE.MeshStandardMaterial({ color: '#4886bd', roughness: 0.72 });
   const matRedTent = new THREE.MeshStandardMaterial({
     color: '#c81e1e',
     roughness: 0.75,
     metalness: 0.05,
   });
-  const matTrunk = new THREE.MeshStandardMaterial({ color: '#4c382a', roughness: 0.94 });
-  const matFoliageA = new THREE.MeshStandardMaterial({ color: '#396b3d', roughness: 0.88 });
-  const matFoliageB = new THREE.MeshStandardMaterial({ color: '#4d7f46', roughness: 0.86 });
+  const matTrunk = surfaces.bark;
 
   const redLanternMat = new THREE.MeshStandardMaterial({
     color: '#ef4444',
@@ -375,316 +346,302 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     roughness: 0.4,
   });
 
-  // ==================== GROUND, ROADS & 1:1 URBAN CONTEXT ====================
-  const worldGround = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), matGround);
+  // All surfaces and routes share the north-up site coordinates.
+  const groundGeometry = new THREE.PlaneGeometry(2700, 2700);
+  planarUV(groundGeometry, 7.6);
+  const worldGround = new THREE.Mesh(groundGeometry, matGround);
   worldGround.rotation.x = -Math.PI / 2;
+  worldGround.renderOrder = -5;
   worldGround.receiveShadow = true;
   scene.add(worldGround);
 
-  // Main Park Paved Compound Base (98m x 106m)
-  const parkPad = new THREE.Mesh(
-    new THREE.BoxGeometry(92, 0.16, 102),
-    new THREE.MeshStandardMaterial({
-      color: '#3f444d',
-      bumpMap: groundPBR.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.82,
-      metalness: 0.08,
-    })
-  );
-  parkPad.position.set(0, 0.01, 2);
-  parkPad.receiveShadow = true;
-  scene.add(parkPad);
-
-  // Primary East Main Tree-Lined Avenue (NNW-SSE spine from South Gate past Silos & Dome to Chimney)
-  const eastAve = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 100), matAsphaltRoad);
-  eastAve.rotation.x = -Math.PI / 2;
-  eastAve.position.set(13.5, 0.11, 2);
-  eastAve.receiveShadow = true;
-  scene.add(eastAve);
-
-  // Terracotta brick pedestrian promenades flanking the East Main Avenue & Central Plaza
-  for (const px of [8.2, 18.8]) {
-    const walk = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 92), matBrickWalk);
-    walk.rotation.x = -Math.PI / 2;
-    walk.position.set(px, 0.12, 2);
-    walk.receiveShadow = true;
-    scene.add(walk);
+  function layGround(perimeter: SitePoint[], material: THREE.Material, y: number, renderOrder: number) {
+    const shape = new THREE.Shape(perimeter.map((point) => {
+      const [x, , z] = sitePosition(point);
+      return new THREE.Vector2(x, -z);
+    }));
+    const geometry = new THREE.ShapeGeometry(shape);
+    planarUV(geometry, 1.8);
+    const ground = new THREE.Mesh(geometry, material);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = y;
+    ground.renderOrder = renderOrder;
+    ground.receiveShadow = true;
+    scene.add(ground);
   }
 
-  // Internal E-W Cross Lane (z = -15), South Promenade (z = 34) & Western Alleys (x = -25)
-  const roadRects: [number, number, number, number][] = [
-    [-6, -15, 48, 6.4], // Clean E-W Cross Lane
-    [-25, 4, 6.8, 66], // Clean Western Coffee & Long Hall Alley
-    [-6, 34, 46, 7.2], // Clean South Gate & ZZ Wall Promenade
-    [4, 6, 22, 14], // Central Soap Tanks Plaza
-    [5, -34, 28, 12], // North Chimney & Zhuque Night Market Plaza
-  ];
-  for (const [rx, rz, rw, rd] of roadRects) {
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(rw, rd), matAsphaltRoad);
-    r.rotation.x = -Math.PI / 2;
-    r.position.set(rx, 0.105, rz);
-    r.receiveShadow = true;
-    scene.add(r);
+  function layPath(a: number[], b: number[], width: number, material: THREE.Material, y: number, renderOrder: number) {
+    const dx = b[0] - a[0];
+    const dz = b[2] - a[2];
+    const geometry = new THREE.PlaneGeometry(width, Math.hypot(dx, dz) + width * 0.32);
+    planarUV(geometry, material === siteRoadMat ? 3.25 : 1.8);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.rotation.set(-Math.PI / 2, 0, Math.atan2(dx, dz), 'YXZ');
+    mesh.position.set((a[0] + b[0]) / 2, y, (a[2] + b[2]) / 2);
+    mesh.renderOrder = renderOrder;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
   }
 
-  // ---------- West Boundary: Diagonal Jingguang Railway (京广铁路) + Curved Spur ----------
-  const railMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.88, roughness: 0.28 });
-  const ballastMat = new THREE.MeshStandardMaterial({ color: '#57534e', roughness: 0.96 });
-  const sleeperMat = new THREE.MeshStandardMaterial({ color: '#452b1d', roughness: 0.95 });
+  const pavement = {
+    core: surfaces.paving.clone(),
+    miyou: surfaces.paving.clone(),
+    miden: surfaces.paving.clone(),
+  };
+  pavement.core.color.set('#b9bebf');
+  pavement.miyou.color.set('#acb2ac');
+  pavement.miden.color.set('#c6beb3');
+  const plazaMat = surfaces.paving;
+  const siteRoadMat = matAsphaltRoad.clone();
+  const pathMat = surfaces.paving.clone();
+  pathMat.color.set('#a6aaac');
+  // Paint coplanar ground overlays in order before rendering the above-ground objects.
+  for (const material of [...Object.values(pavement), plazaMat, siteRoadMat, pathMat, matBrickWalk]) {
+    material.depthWrite = false;
+    material.depthTest = false;
+    weatherPaving(material);
+  }
+  for (const district of PARK_DISTRICTS) {
+    layGround(PARK_OUTLINES[district.id], pavement[district.id], 0.035, -4);
+  }
+  for (const plaza of PUBLIC_PLAZAS) layGround(plaza, plazaMat, 0.056, -3);
 
-  const jingguangGroup = new THREE.Group();
-  jingguangGroup.position.set(-54, 0, 0);
-  jingguangGroup.rotation.y = 0.16; // Authentic NNW–SSE railway angle!
-  const ballast = new THREE.Mesh(new THREE.BoxGeometry(11, 0.25, 220), ballastMat);
-  ballast.position.y = 0.12;
-  ballast.receiveShadow = true;
-  jingguangGroup.add(ballast);
-  for (const trackX of [-3.4, -1.2, 1.2, 3.4]) {
-    for (const off of [-0.45, 0.45]) {
-      const r = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 220), railMat);
-      r.position.set(trackX + off, 0.3, 0);
-      jingguangGroup.add(r);
+  for (const street of SITE_STREETS) {
+    for (let i = 1; i < street.points.length; i++) {
+      layPath(sitePosition(street.points[i - 1]), sitePosition(street.points[i]), street.width, siteRoadMat, 0.072, -2);
     }
   }
-  // Elevated Jingguang Expressway Viaduct (京广快速路) west of tracks
-  const viaductDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(14, 1.4, 240),
-    new THREE.MeshStandardMaterial({ color: '#525866', roughness: 0.85 })
-  );
-  viaductDeck.position.set(-16, 11.5, 0);
-  viaductDeck.castShadow = true;
-  jingguangGroup.add(viaductDeck);
-  for (let z = -100; z <= 100; z += 22) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 11.5, 2.4), matRawConcrete);
-    pier.position.set(-16, 5.75, z);
-    jingguangGroup.add(pier);
+  const lanePaint = new THREE.MeshStandardMaterial({ color: '#ada69a', roughness: 0.93 });
+  const laneDashes: THREE.BufferGeometry[] = [];
+  for (const street of SITE_STREETS) {
+    for (let i = 1; i < street.points.length; i++) {
+      const [ax, , az] = sitePosition(street.points[i - 1]);
+      const [bx, , bz] = sitePosition(street.points[i]);
+      const length = Math.hypot(bx - ax, bz - az);
+      const ux = (bx - ax) / length;
+      const uz = (bz - az) / length;
+      for (const offset of [-6.8, -3.4, 3.4, 6.8]) {
+        for (let distance = 4; distance < length - 4; distance += 10) {
+          laneDashes.push(new THREE.PlaneGeometry(0.14, 3.2)
+            .rotateX(-Math.PI / 2).rotateY(Math.atan2(ux, uz))
+            .translate(ax + ux * distance + uz * offset, 0.12, az + uz * distance - ux * offset));
+        }
+      }
+    }
   }
-  scene.add(jingguangGroup);
+  const markings = new THREE.Mesh(mergeGeometries(laneDashes), lanePaint);
+  markings.receiveShadow = true;
+  scene.add(markings);
+  laneDashes.forEach((dash) => dash.dispose());
 
-  // Curved Former Rail Spur entering Southwest corner & curving along South edge
-  const spurCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-48, 0.16, 20),
-    new THREE.Vector3(-39, 0.16, 33),
-    new THREE.Vector3(-24, 0.16, 40),
-    new THREE.Vector3(-8, 0.16, 46),
-    new THREE.Vector3(12, 0.16, 50),
-  ]);
-  for (const side of [-0.65, 0.65]) {
-    const pts = spurCurve.getPoints(36).map((p, i, arr) => {
-      const next = arr[Math.min(i + 1, arr.length - 1)];
-      const tang = next.clone().sub(p).normalize();
-      const perp = new THREE.Vector3(-tang.z, 0, tang.x);
-      return p.clone().addScaledVector(perp, side);
+  const waypoints = new Map(STREET_WAYPOINTS.map((point) => [point.id, point.pos]));
+  for (const edge of STREET_EDGES) {
+    const a = waypoints.get(edge.from)!;
+    const b = waypoints.get(edge.to)!;
+    layPath(a, b, edge.width ?? 6, edge.isColdCorridor ? matBrickWalk : pathMat, 0.098, edge.isColdCorridor ? -0.5 : -1);
+  }
+
+  // The east railway corridor stays outside the pedestrian network.
+  const railStart = sitePosition(RAIL_CENTERLINE[0]);
+  const railEnd = sitePosition(RAIL_CENTERLINE[1]);
+  const railDx = railEnd[0] - railStart[0];
+  const railDz = railEnd[2] - railStart[2];
+  const railLength = Math.hypot(railDx, railDz);
+  const railway = new THREE.Group();
+  railway.position.set((railStart[0] + railEnd[0]) / 2, 0, (railStart[2] + railEnd[2]) / 2);
+  railway.rotation.y = Math.atan2(railDx, railDz);
+  const ballastMat = matAsphaltRoad.clone();
+  ballastMat.color.set('#938671');
+  const ballast = new THREE.Mesh(new THREE.BoxGeometry(21, 0.2, railLength), ballastMat);
+  railway.add(ballast);
+  const rails = new THREE.MeshStandardMaterial({ color: '#99928a', metalness: 0.55, roughness: 0.62 });
+  for (const centre of [-8, -4, 0, 4, 8]) {
+    for (const offset of [-0.7, 0.7]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, railLength), rails);
+      rail.position.set(centre + offset, 0.19, 0);
+      railway.add(rail);
+    }
+  }
+  scene.add(railway);
+
+  // Simplified residential massing beyond the park edge frames the retained low factory halls.
+  const contextMasses: [SitePoint, number, number, number, number][] = [
+    [[100, 179], 58, 17, 46, -0.31], [[196, 152], 66, 18, 52, -0.32],
+    [[269, 116], 63, 16, 57, -0.32], [[330, 178], 57, 15, 42, -0.33],
+    [[123, 255], 59, 14, 28, -0.29], [[228, 236], 60, 15, 29, -0.29],
+    [[1104, 216], 58, 17, 52, -0.45], [[1031, 159], 55, 17, 61, -0.46],
+    [[1210, 211], 63, 17, 68, -0.44], [[1163, 327], 58, 15, 57, -0.42],
+    [[1208, 411], 56, 18, 65, -0.42], [[1266, 503], 58, 16, 52, -0.42],
+    [[618, 985], 60, 14, 18, -0.39], [[730, 941], 62, 14, 19, -0.39],
+    [[844, 895], 71, 15, 21, -0.42], [[967, 842], 69, 16, 16, -0.39],
+    [[717, 1044], 61, 15, 17, -0.40], [[827, 997], 58, 14, 21, -0.38],
+    [[948, 953], 69, 16, 19, -0.40], [[1070, 902], 65, 16, 20, -0.39],
+  ];
+  const facade = new THREE.MeshStandardMaterial({ map: createResidentialFacadeTexture(), color: '#d0cdc0', roughness: 0.89 });
+  const contextRoof = new THREE.MeshStandardMaterial({ color: '#626867', roughness: 0.91 });
+  for (const [point, width, depth, height, angle] of contextMasses) {
+    const geometry = new THREE.BoxGeometry(width, height, depth);
+    const uv = geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, uv.getX(i) * Math.round((i < 8 ? depth : width) / 7), uv.getY(i) * Math.round(height / 6));
+    }
+    const building = new THREE.Mesh(geometry, [facade, facade, contextRoof, contextRoof, facade, facade]);
+    building.position.set(...sitePosition(point, height / 2));
+    building.rotation.y = -angle;
+    building.receiveShadow = true;
+    scene.add(building);
+  }
+
+  for (const [index, [east, south, width, depth, height, angle = 0]] of FACTORY_ROOFS.entries()) {
+    const building = new THREE.Group();
+    building.position.set(...sitePosition([east, south]));
+    building.rotation.y = -angle;
+    const district = east > 744 && south > 440 ? 'miden' : south < 465 ? 'miyou' : 'core';
+    const wallMat = district === 'core' ? (index % 3 === 0 ? matBrickDark : matBrickClassic) : surfaces.facadeBrick;
+    buildFactoryExterior(building, [width, height, depth], district, index, {
+      brick: wallMat, steel: matBlackSteel, stone: matStoneTrim, glass: facadeGlass, plaster: matRawConcrete,
     });
-    const railTube = new THREE.Mesh(
-      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 42, 0.08, 6, false),
-      railMat
-    );
-    scene.add(railTube);
+    if (index === 11 || index === 20 || index === 21) {
+      for (const [bay, x] of [-width * 0.23, 0, width * 0.23].entries()) {
+        addStreetShop(building, {
+          at: [x, 0, depth / 2 + 0.012], width: Math.min(5.5, width * 0.195), height: 2.8,
+          tone: district === 'miyou' ? ['#574338', '#46625b', '#3c4946'][bay] : ['#394745', '#45382e', '#574a3e'][bay],
+          awning: bay !== 0,
+        }, { frame: matBlackSteel, stone: matStoneTrim, timber: matTimberDeck, glass: facadeGlass, counter: matRawConcrete });
+      }
+    }
+    const alongX = width >= depth;
+    const span = Math.min(width, depth);
+    const length = Math.max(width, depth);
+    const roofMat = [1, 2, 3, 5, 10, 18, 22].includes(index) ? matRoofTerra : matRoofGrey;
+    const roof = createGableRoof(span + 0.65, Math.min(4.5, span * 0.24), length + 0.65, roofMat, wallMat);
+    if (alongX) roof.rotation.y = Math.PI / 2;
+    roof.position.y = height;
+    building.add(roof);
+    scene.add(building);
+    building.updateMatrixWorld(true);
+    const bounds = new THREE.Box3(
+      new THREE.Vector3(-width / 2, 0, -depth / 2),
+      new THREE.Vector3(width / 2, height, depth / 2),
+    ).applyMatrix4(building.matrixWorld);
+    obstacleBoxes.push({
+      cx: (bounds.min.x + bounds.max.x) / 2,
+      cz: (bounds.min.z + bounds.max.z) / 2,
+      hw: (bounds.max.x - bounds.min.x) / 2,
+      hd: (bounds.max.z - bounds.min.z) / 2,
+    });
   }
-  for (let i = 0; i <= 42; i++) {
-    const u = i / 42;
-    const pt = spurCurve.getPointAt(u);
-    const tang = spurCurve.getTangentAt(u);
-    const sl = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 0.3), sleeperMat);
-    sl.position.set(pt.x, 0.12, pt.z);
-    sl.rotation.y = Math.atan2(tang.x, tang.z);
-    scene.add(sl);
-  }
 
-  // ---------- Surrounding 1950s Residential Dormitories (East) & Zhengzhou City Skyline ----------
-  const contextMatA = new THREE.MeshStandardMaterial({ color: '#6b6f78', roughness: 0.88 });
-  const contextMatB = new THREE.MeshStandardMaterial({ color: '#7b5c52', roughness: 0.88 });
-  const contextRoofBlue = new THREE.MeshStandardMaterial({ color: '#587da3', roughness: 0.72 });
-  const contextRoofGrey = new THREE.MeshStandardMaterial({ color: '#474e59', roughness: 0.82 });
-
-  // East parallel rows of residential apartment blocks (matching satellite right side!)
-  for (let row = 0; row < 6; row++) {
-    for (let col = 0; col < 2; col++) {
-      const bx = 56 + col * 26;
-      const bz = -36 + row * 17;
-      const bh = 13 + ((row + col) % 2) * 3;
-      const block = new THREE.Mesh(
-        new THREE.BoxGeometry(20, bh, 9.5),
-        (row + col) % 2 === 0 ? contextMatA : contextMatB
-      );
-      block.position.set(bx, bh / 2, bz);
-      block.receiveShadow = true;
-      scene.add(block);
-
-      const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(20.4, 0.6, 9.9),
-        row % 3 === 0 ? contextRoofBlue : contextRoofGrey
-      );
-      cap.position.set(bx, bh + 0.3, bz);
-      scene.add(cap);
+  for (const id of Object.keys(PARK_ENTRANCES) as ParkEntrance[]) {
+    const position = waypoints.get(PARK_ENTRANCES[id].waypointId)!;
+    const yaw = id === 'WEST_GATE' || id === 'MIYOU_GATE' || id === 'EAST_GATE' ? Math.PI / 2 : 0;
+    const { group, obstacles } = buildParkEntrance(id, {
+      brick: surfaces.facadeBrick, steel: matBlackSteel, stone: matStoneTrim, timber: matTimberDeck,
+    });
+    group.position.set(position[0], 0, position[2]);
+    group.rotation.y = yaw;
+    scene.add(group);
+    const cx = Math.cos(yaw);
+    const sx = Math.sin(yaw);
+    for (const item of obstacles) {
+      obstacleCircles.push({
+        cx: position[0] + item.x * cx + item.z * sx,
+        cz: position[2] - item.x * sx + item.z * cx,
+        r: item.r,
+      });
     }
   }
 
-  // Distant low-contrast Zhengzhou urban skyline silhouettes on North/East/West horizons
-  const skylineMat = new THREE.MeshStandardMaterial({ color: '#394252', roughness: 0.9 });
-  const skylineCoords: [number, number, number, number, number][] = [
-    [-95, -92, 24, 42, 18], [-60, -100, 20, 56, 20], [-20, -108, 28, 38, 18],
-    [22, -106, 22, 64, 22], [65, -98, 26, 48, 20], [112, -55, 22, 52, 24],
-    [116, 0, 24, 44, 24], [114, 52, 26, 58, 22], [-102, -32, 22, 46, 22],
-    [-105, 24, 24, 38, 24], [-96, 86, 26, 48, 20], [15, 104, 32, 40, 18],
-    [68, 98, 24, 54, 22],
-  ];
-  for (const [sx, sz, sw, sh, sd] of skylineCoords) {
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), skylineMat);
-    tower.position.set(sx, sh / 2, sz);
-    scene.add(tower);
+  // Retained round utility base in the west of the former materials branch.
+  const [basinX, , basinZ] = sitePosition([208, 465]);
+  const basin = new THREE.Group();
+  basin.name = '蜜油旧圆池基座';
+  basin.position.set(basinX, 0, basinZ);
+  const formerBase = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.17, 0.62, 48), matRawConcrete);
+  formerBase.position.y = 0.33;
+  formerBase.castShadow = formerBase.receiveShadow = true;
+  basin.add(formerBase);
+  const infill = new THREE.Mesh(new THREE.CylinderGeometry(4.61, 4.61, 0.032, 48), matAsphaltRoad);
+  infill.position.y = 0.66;
+  basin.add(infill);
+  const circularRim = new THREE.Mesh(new THREE.TorusGeometry(4.87, 0.21, 7, 52), matRawConcrete);
+  circularRim.rotation.x = Math.PI / 2;
+  circularRim.position.y = 0.68;
+  basin.add(circularRim);
+  scene.add(basin);
+  obstacleCircles.push({ cx: basinX, cz: basinZ, r: 5.17 });
+
+  const porcelain = new THREE.MeshStandardMaterial({ color: '#e6dfc8', roughness: 0.24, metalness: 0.02 });
+  const glazedBlue = new THREE.MeshStandardMaterial({ color: '#355e67', roughness: 0.29 });
+  const displayShape = new THREE.LatheGeometry(
+    [[0, 0], [0.13, 0], [0.19, 0.12], [0.21, 0.28], [0.16, 0.37], [0.092, 0.44], [0.10, 0.49]]
+      .map(([x, y]) => new THREE.Vector2(x, y)), 24,
+  );
+  // Open courtyard displays refer to the documented ceramics programme.
+  for (const point of [[824, 628], [831, 629], [836, 631]] as SitePoint[]) {
+    const [x, , z] = sitePosition(point);
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(1.21, 0.79, 0.81), matTimberDeck);
+    podium.position.set(x, 0.45, z);
+    podium.castShadow = podium.receiveShadow = true;
+    scene.add(podium);
+    const vase = new THREE.Mesh(displayShape, point[0] === 831 ? glazedBlue : porcelain);
+    vase.scale.setScalar(point[0] === 836 ? 1.12 : 0.88);
+    vase.position.set(x, 0.864, z);
+    vase.castShadow = true;
+    scene.add(vase);
+    obstacleCircles.push({ cx: x, cz: z, r: 0.69 });
   }
 
-  // ==================== SOUTH GATE & OVERHEAD "华夏" PIPE GANTRY ====================
-  // South Gate Archway centered cleanly over East Main Boulevard (13.5, 0, 49)
-  const gateGroup = new THREE.Group();
-  gateGroup.position.set(13.5, 0, 49);
-  for (const gx of [-6.8, 6.8]) {
-    const pil = new THREE.Mesh(new THREE.BoxGeometry(2.0, 6.8, 2.0), matBrickClassic);
-    pil.position.set(gx, 3.4, 0);
-    pil.castShadow = true;
-    gateGroup.add(pil);
-    obstacleBoxes.push({ cx: 13.5 + gx, cz: 49, hw: 1.2, hd: 1.2 });
-  }
-  const gateTruss = new THREE.Mesh(new THREE.BoxGeometry(16, 1.8, 1.3), matBlackSteel);
-  gateTruss.position.set(0, 6.6, 0);
-  gateTruss.castShadow = true;
-  gateGroup.add(gateTruss);
-  const gateTex = createSignTexture('郑州记忆 · 1952油化厂', {
-    width: 640,
-    height: 128,
-    bg: '#1c1412',
-    color: '#fef08a',
-    glow: '#f97316',
-    fontSize: 44,
-  });
-  const gateSignMat = new THREE.MeshStandardMaterial({
-    map: gateTex,
-    emissiveMap: gateTex,
-    emissive: new THREE.Color('#ff9d3b'),
-    emissiveIntensity: 0.55,
-    roughness: 0.4,
-  });
-  neonSignMats.push(gateSignMat);
-  const gateFront = new THREE.Mesh(new THREE.PlaneGeometry(13.8, 1.5), gateSignMat);
-  gateFront.position.set(0, 6.6, 0.68);
-  gateGroup.add(gateFront);
-  const gateBack = gateFront.clone();
-  gateBack.rotation.y = Math.PI;
-  gateBack.position.z = -0.68;
-  gateGroup.add(gateBack);
-  scene.add(gateGroup);
-
-  // Overhead Pipe Bridge & Retro "华夏" Gantry Sign across East Main Avenue (z = -18.5, columns clear of roads)
-  const pipeGantry = new THREE.Group();
-  for (const py of [6.8, 7.6]) {
-    const span = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 46, 12), matRustSteel);
-    span.rotation.z = Math.PI / 2;
-    span.position.set(-2, py, -18.5);
-    span.castShadow = true;
-    pipeGantry.add(span);
-  }
-  for (const tx of [-20, -9.5, 9.2, 18.5]) {
-    const col = new THREE.Mesh(new THREE.BoxGeometry(0.42, 7.8, 0.42), matBlackSteel);
-    col.position.set(tx, 3.9, -18.5);
-    col.castShadow = true;
-    pipeGantry.add(col);
-    obstacleCircles.push({ cx: tx, cz: -18.5, r: 0.5 });
-  }
-  const hxTex = createSignTexture('华 夏', {
-    width: 256,
-    height: 128,
-    bg: '#991b1b',
-    border: '#fbbf24',
-    color: '#fef3c7',
-    glow: '#f59e0b',
-    fontSize: 78,
-  });
-  const hxMat = new THREE.MeshStandardMaterial({
-    map: hxTex,
-    emissiveMap: hxTex,
-    emissive: new THREE.Color('#ff8c2b'),
-    emissiveIntensity: 0.6,
-  });
-  neonSignMats.push(hxMat);
-  const hxBoard = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 0.35), hxMat);
-  hxBoard.position.set(13.5, 8.8, -18.5);
-  pipeGantry.add(hxBoard);
-  scene.add(pipeGantry);
-
-  // ==================== HERO LANDMARK: 47M "郑州记忆" RED-BRICK CHIMNEY & NORTH BOILER HALL ====================
-  const chimneyComplex = new THREE.Group();
-  // Iconic light-blue rectangular boiler hall north-east of East Boulevard (clear of x = 13.5!)
-  const boilerHall = new THREE.Mesh(new THREE.BoxGeometry(15, 9.5, 12), matBrickClassic);
-  boilerHall.position.set(25.5, 4.75, -42);
-  boilerHall.castShadow = true;
-  boilerHall.receiveShadow = true;
-  chimneyComplex.add(boilerHall);
-  obstacleBoxes.push({ cx: 25.5, cz: -42, hw: 7.8, hd: 6.3 });
-
-  const boilerRoof = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.9, 12.6), matRoofSkyBlue);
-  boilerRoof.position.set(25.5, 9.8, -42);
-  boilerRoof.castShadow = true;
-  chimneyComplex.add(boilerRoof);
-
-  // 47m Tapered Red-Brick Smokestack standing cleanly east of the main avenue (x = 22.5, z = -33)
+  // The chimney is offset from the long retained factory roofs.
   const chimney = new THREE.Group();
-  chimney.position.set(22.5, 0, -33);
-  obstacleCircles.push({ cx: 22.5, cz: -33, r: 4.4 });
+  chimney.position.set(...CHIMNEY_POSITION);
+  chimney.scale.y = 47 / 40.3;
+  obstacleCircles.push({ cx: CHIMNEY_POSITION[0], cz: CHIMNEY_POSITION[2], r: 4.4 });
 
-  const chPlinth = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 4.2, 5.2, 16), matBrickChimney);
-  chPlinth.position.y = 2.6;
-  chPlinth.castShadow = true;
-  chimney.add(chPlinth);
+  for (const [top, bottom, height, y, material] of [
+    [3.2, 3.75, 5.2, 2.6, matBrickClassic],
+    [1.9, 3.2, 33, 21.7, matBrickClassic],
+    [2.16, 1.9, 0.75, 38.58, matBrickDark],
+    [2.19, 2.16, 0.58, 39.24, matBrickClassic],
+    [2.15, 2.15, 0.77, 39.915, matRawConcrete],
+  ] as const) {
+    const geometry = scaleUV(new THREE.CylinderGeometry(top, bottom, height, 44), Math.round(Math.PI * (top + bottom) / 1.25), height / 0.95);
+    const element = new THREE.Mesh(geometry, material);
+    element.position.y = y;
+    element.castShadow = element.receiveShadow = true;
+    chimney.add(element);
+  }
 
-  const chShaft = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 3.25, 33, 24), matBrickChimney);
-  chShaft.position.y = 21.7;
-  chShaft.castShadow = true;
-  chimney.add(chShaft);
-
-  const chCrown = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 1.72, 1.6, 20), matBlackSteel);
-  chCrown.position.y = 38.6;
-  chimney.add(chCrown);
-
-  // Steel reinforcement hoops
-  for (const hy of [9, 15, 21, 27, 33, 37]) {
-    const rad = THREE.MathUtils.lerp(3.12, 1.58, (hy - 5.2) / 33);
-    const hoop = new THREE.Mesh(new THREE.TorusGeometry(rad + 0.08, 0.11, 8, 24), matBlackSteel);
+  for (const hy of [8, 15, 22, 29, 35, 37.7]) {
+    const rad = THREE.MathUtils.lerp(3.2, 1.9, (hy - 5.2) / 33);
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(rad, 0.035, 6, 44), matBrickDark);
     hoop.rotation.x = Math.PI / 2;
     hoop.position.y = hy;
     chimney.add(hoop);
   }
 
-  // Vertical bold red "郑州记忆" signage on South & West faces
-  const chSignTex = createSignTexture('郑州记忆', {
-    width: 160,
-    height: 540,
-    bg: 'rgba(130, 32, 24, 0.92)',
-    border: 'rgba(253, 224, 71, 0.35)',
-    color: '#fff7ed',
-    glow: '#ff3b30',
-    vertical: true,
-    fontSize: 94,
-  });
-  const chSignMat = new THREE.MeshStandardMaterial({
-    map: chSignTex,
-    emissiveMap: chSignTex,
-    emissive: new THREE.Color('#ff453a'),
-    emissiveIntensity: 0.75,
-    roughness: 0.4,
-  });
-  neonSignMats.push(chSignMat);
-
-  const chSignS = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 13.5), chSignMat);
-  chSignS.position.set(0, 24, 2.52);
-  chimney.add(chSignS);
-
-  const chSignW = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 13.5), chSignMat);
-  chSignW.rotation.y = -Math.PI / 2;
-  chSignW.position.set(-2.52, 24, 0);
-  chimney.add(chSignW);
+  const shaftRadiusAt = (height: number) => THREE.MathUtils.lerp(3.2, 1.9, (height - 5.2) / 33);
+  for (const [i, glyph] of Array.from('郑州记忆').entries()) {
+    const height = 2.63;
+    const y = 33.15 - i * 3.14;
+    const span = 2 * Math.asin(1.52 / shaftRadiusAt(y));
+    const glyphMap = createPaintedLettering([glyph], '#a62732');
+    const material = new THREE.MeshStandardMaterial({
+      map: glyphMap, emissiveMap: glyphMap, emissive: '#f74b48', emissiveIntensity: 0.1,
+      transparent: true, alphaTest: 0.32, roughness: 0.72,
+    });
+    neonSignMats.push(material);
+    for (const angle of [-0.45, 1.78]) {
+      const top = shaftRadiusAt(y + height / 2) + 0.03;
+      const bottom = shaftRadiusAt(y - height / 2) + 0.03;
+      const lettering = new THREE.Mesh(
+        new THREE.CylinderGeometry(top, bottom, height, 24, 1, true, angle - span / 2, span),
+        material,
+      );
+      lettering.position.y = y;
+      chimney.add(lettering);
+    }
+  }
 
   // Warm red/orange architectural uplight glow cones along chimney shaft (seen in Douyin Link 2!)
   const washMat = new THREE.MeshBasicMaterial({
@@ -715,8 +672,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
   beacon.position.y = 39.8;
   chimney.add(beacon);
 
-  chimneyComplex.add(chimney);
-  scene.add(chimneyComplex);
+  scene.add(chimney);
 
   // ==================== BUILD ALL 12 INTERACTIVE LANDMARK STORES ====================
   for (const store of STORES) {
@@ -724,6 +680,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     const [sw, sh, sd] = store.size;
     const group = new THREE.Group();
     group.position.set(sx, 0, sz);
+    group.rotation.y = store.rotation ?? 0;
 
     const winTex = store.style === 'dome_vault' || store.style === 'craft_workshop' || store.style === 'redbrick_tower'
       ? winArchTex
@@ -738,145 +695,59 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       metalness: 0.35,
     });
     storeWindowMats[store.id] = winMat;
+    const frontageMaterials = {
+      frame: matBlackSteel, stone: matStoneTrim, timber: matTimberDeck,
+      glass: winMat, counter: matRawConcrete,
+    };
+
 
     const registerClick = (obj: THREE.Object3D) => {
       obj.userData = { storeId: store.id };
       clickableMeshes.push(obj);
     };
 
+    const solidFootprint = (x: number, z: number, width: number, depth: number, yaw = 0) => {
+      const angle = group.rotation.y + yaw;
+      const local = new THREE.Vector3(x, 0, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), group.rotation.y);
+      const cos = Math.abs(Math.cos(angle));
+      const sin = Math.abs(Math.sin(angle));
+      obstacleBoxes.push({
+        cx: sx + local.x, cz: sz + local.z,
+        hw: (width * cos + depth * sin) / 2, hd: (width * sin + depth * cos) / 2,
+      });
+    };
+
     if (store.style === 'zz_wall') {
-      // S01: Iconic 2-story ivy-covered red-brick "郑 州" wall + Rusted Corten "方圆百里我最大"
-      const wallBody = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, 1.6), matBrickIvy);
-      wallBody.position.set(0, sh / 2, 0.5);
-      wallBody.castShadow = true;
-      wallBody.receiveShadow = true;
-      registerClick(wallBody);
-      group.add(wallBody);
-
-      const zzTex = createZhengzhouIvyWallTexture();
-      const zzFace = new THREE.Mesh(
-        new THREE.PlaneGeometry(sw * 0.96, sh * 0.94),
-        new THREE.MeshStandardMaterial({ map: zzTex, roughness: 0.85 })
-      );
-      zzFace.position.set(0, sh / 2, 1.33);
-      registerClick(zzFace);
-      group.add(zzFace);
-
-      // Rusted Corten steel standee beside the wall ("郑州 · 方圆百里我最大")
-      const cortenTex = createSignTexture('郑 州', {
-        width: 256,
-        height: 256,
-        bg: '#7c361d',
-        border: '#451a03',
-        color: '#fef3c7',
-        glow: '#ea580c',
-        fontSize: 76,
-        subtext: '方圆百里我最大',
+      const facade = buildZhengzhouWall(sw, sh, {
+        brick: surfaces.facadeBrick, stone: matStoneTrim, steel: matBlackSteel,
+        glass: facadeGlass, leaves: matLeafBough, paving: surfaces.paving,
       });
-      const cortenPanel = new THREE.Mesh(
-        new THREE.BoxGeometry(3.4, 3.2, 0.28),
-        new THREE.MeshStandardMaterial({ map: cortenTex, roughness: 0.72, metalness: 0.45 })
-      );
-      cortenPanel.position.set(sw / 2 + 2.6, 1.6, 1.2);
-      cortenPanel.rotation.y = -0.22;
-      cortenPanel.castShadow = true;
-      registerClick(cortenPanel);
-      group.add(cortenPanel);
-
-      // Warm boutique kiosk behind the wall
-      const kiosk = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.6, 3.8), matBrickClassic);
-      kiosk.position.set(-1.5, 1.8, -2.0);
-      kiosk.castShadow = true;
-      registerClick(kiosk);
-      group.add(kiosk);
-      const kWin = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.9), winMat);
-      kWin.position.set(-1.5, 1.8, -3.93);
-      kWin.rotation.y = Math.PI;
-      group.add(kWin);
-    } else if (store.style === 'silos_culvert') {
-      // S05: ICONIC 5-Cylinder Concrete Grain Silos ("稷 黍 稻 麦 菽") + Red Lanterns + Blue-Rimmed Culvert Pipes + Wooden Deck + Orange Catwalk!
-      const grainSpecs: [string, string, string, string][] = [
-        ['稷', 'foxtail millet', '#2563eb', '#ca8a04'],
-        ['黍', 'millet', '#1e3a5f', '#15803d'],
-        ['稻', 'rice', '#b91c1c', '#65a30d'],
-        ['麦', 'wheat', '#d97706', '#eab308'],
-        ['菽', 'soybean', '#1d4ed8', '#16a34a'],
-      ];
-      const siloRadius = 2.05;
-      const siloH = 16.5;
-      const spacing = 3.85;
-
-      // Raised top parapet cornice housing the silos
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.6, spacing * 5 + 0.6), matRawConcrete);
-      cornice.position.set(3.2, siloH + 0.6, 0);
-      cornice.castShadow = true;
-      group.add(cornice);
-
-      // Continuous row of glowing RED LANTERNS along top cornice!
-      for (let i = 0; i < 18; i++) {
-        const lz = -spacing * 2.3 + (i / 17) * spacing * 4.6;
-        const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), redLanternMat);
-        lantern.scale.set(1, 0.82, 1);
-        lantern.position.set(0.9, siloH + 0.15, lz);
-        group.add(lantern);
+      group.add(facade.group);
+      registerClick(facade.wall);
+      registerClick(facade.paint);
+      registerClick(facade.plaque);
+      const verticalAxis = new THREE.Vector3(0, 1, 0);
+      for (const { x, z, r } of facade.props) {
+        const prop = new THREE.Vector3(x, 0, z).applyAxisAngle(verticalAxis, group.rotation.y);
+        obstacleCircles.push({ cx: sx + prop.x, cz: sz + prop.z, r });
       }
-
-      grainSpecs.forEach(([char, eng, cCol, pCol], idx) => {
-        const tz = -spacing * 2 + idx * spacing;
-        const siloPBR = createGrainSiloPBR(char, eng, cCol, pCol);
-        const siloMat = new THREE.MeshStandardMaterial({
-          map: siloPBR.map,
-          bumpMap: siloPBR.bumpMap,
-          bumpScale: 0.12,
-          roughness: 0.84,
-        });
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(siloRadius, siloRadius, siloH, 24), siloMat);
-        barrel.position.set(3.2, siloH / 2, tz);
-        barrel.rotation.y = Math.PI; // Face mural cleanly toward West plaza!
-        barrel.castShadow = true;
-        barrel.receiveShadow = true;
-        registerClick(barrel);
-        group.add(barrel);
-
-        const cap = new THREE.Mesh(
-          new THREE.CylinderGeometry(siloRadius + 0.12, siloRadius + 0.12, 0.35, 20),
-          matRawConcrete
-        );
-        cap.position.set(3.2, siloH + 0.1, tz);
-        group.add(cap);
-      });
-
-      // Bright ORANGE 2F steel catwalk & curved exterior stair on north flank (seen in Douyin slide 7!)
-      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.25, 16), matOrangeSteel);
-      catwalk.position.set(0.1, 4.4, 0);
-      catwalk.castShadow = true;
-      group.add(catwalk);
-      const catRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.0, 16), matOrangeSteel);
-      catRail.position.set(-0.95, 5.0, 0);
-      group.add(catRail);
-
-      // Raised dark weathered timber deck in front of silos
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.65, 18.5), matTimberDeck);
-      deck.position.set(-3.4, 0.32, 0);
+    } else if (store.style === 'silos_culvert') {
+      // The double-height concrete pipe booths are visible in field photos.
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.42, sd), matTimberDeck);
+      deck.position.y = 0.21;
       deck.receiveShadow = true;
       registerClick(deck);
       group.add(deck);
-
-      // DOUBLE-TIER BLUE-RIMMED HORIZONTAL CONCRETE CULVERT PIPES (十八拍音乐市集!)
-      const pipeOuterMat = new THREE.MeshStandardMaterial({ color: '#d1d5db', roughness: 0.86 });
-      const pipeRimBlueMat = new THREE.MeshStandardMaterial({
-        color: '#2563eb',
-        emissive: new THREE.Color('#0ea5e9'),
-        emissiveIntensity: 0.25,
-        roughness: 0.45,
-      });
-      const pipeInnerWarmMat = new THREE.MeshStandardMaterial({
-        color: '#fef3c7',
-        emissive: new THREE.Color('#f59e0b'),
-        emissiveIntensity: 0.55,
-        side: THREE.BackSide,
-      });
-
+      const stage = new THREE.Mesh(new THREE.BoxGeometry(7, 0.55, 5.5), matTimberDeck);
+      stage.position.set(6.2, 0.47, 0);
+      registerClick(stage);
+      group.add(stage);
+      solidFootprint(6.2, 0, 7.0, 5.5);
+      addStreetShop(group, {
+        at: [-8.9, 0.42, -3.68], yaw: -Math.PI / 2, width: 4.25, height: 2.35,
+        name: '十八拍音乐市集', tone: '#3c4141',
+      }, frontageMaterials);
+      solidFootprint(-8.9, -3.68, 0.56, 4.3);
       const addCulvertPipe = (px: number, py: number, pz: number) => {
         const pg = new THREE.Group();
         pg.position.set(px, py, pz);
@@ -907,24 +778,26 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       // Bottom tier (5 pipes) + Upper tier (4 stacked pipes)
       for (let i = 0; i < 5; i++) addCulvertPipe(-1.3, 2.05, -6.2 + i * 3.1);
       for (let i = 0; i < 4; i++) addCulvertPipe(-1.3, 4.55, -4.65 + i * 3.1);
+      solidFootprint(-1.3, 0, 2.92, 14.9);
 
       // Conical thatched / straw umbrellas on wooden deck
       for (const uz of [-5.2, 0, 5.2]) {
         const umb = createPatioUmbrella('#b48a54', matTimberDeck);
         umb.position.set(-5.2, 0.65, uz);
         group.add(umb);
+        solidFootprint(-5.2, uz, 1.22, 1.22);
       }
     } else if (store.style === 'dome_vault') {
-      // S06: ICONIC 18m-Span Sky-Blue Corrugated Barrel-Vault "穹庐艺术中心"
+      // The long barrel-vaulted workshop forms the central landmark.
       const wallH = 4.0;
-      const base = new THREE.Mesh(new THREE.BoxGeometry(sw, wallH, sd), matBrickClassic);
+      const base = new THREE.Mesh(brickBox(sw, wallH, sd), matBrickClassic);
       base.position.y = wallH / 2;
       base.castShadow = true;
       base.receiveShadow = true;
       registerClick(base);
       group.add(base);
 
-      // True semi-cylindrical vaulted roof running N-S along Z!
+      // The vault shell meets brick gables on both ends.
       const vaultRadius = sw * 0.51;
       const vaultGeo = new THREE.CylinderGeometry(
         vaultRadius,
@@ -932,13 +805,14 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
         sd + 0.8,
         28,
         1,
-        false,
+        true,
         0,
         Math.PI
       );
       vaultGeo.rotateZ(Math.PI / 2);
       vaultGeo.rotateY(Math.PI / 2);
-      const vault = new THREE.Mesh(vaultGeo, matRoofSkyBlue);
+      scaleUV(vaultGeo, 3, 10);
+      const vault = new THREE.Mesh(vaultGeo, matRoofVault);
       vault.position.y = wallH;
       vault.scale.set(1, 0.72, 1);
       vault.castShadow = true;
@@ -946,187 +820,243 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       registerClick(vault);
       group.add(vault);
 
-      // Structural arched roof ribs along vault length
+      const gableOutline = new THREE.Shape();
+      gableOutline.moveTo(-vaultRadius, 0);
+      for (let i = 36; i >= 0; i--) {
+        const angle = i * Math.PI / 36;
+        gableOutline.lineTo(Math.cos(angle) * vaultRadius, Math.sin(angle) * vaultRadius * 0.72);
+      }
+      gableOutline.closePath();
+      const gableGeometry = new THREE.ShapeGeometry(gableOutline);
+      planarUV(gableGeometry, 1.12);
+      for (const end of [-1, 1]) {
+        const gable = new THREE.Mesh(gableGeometry, matBrickClassic);
+        gable.position.set(0, wallH, end * (sd / 2 - 0.03));
+        if (end < 0) gable.rotation.y = Math.PI;
+        gable.castShadow = gable.receiveShadow = true;
+        registerClick(gable);
+        group.add(gable);
+      }
+
       for (let rz = -sd * 0.45; rz <= sd * 0.45; rz += 3.8) {
         const rib = new THREE.Mesh(
-          new THREE.TorusGeometry(vaultRadius + 0.08, 0.14, 8, 28, Math.PI),
-          matBlackSteel
+          new THREE.TorusGeometry(vaultRadius + 0.026, 0.05, 6, 36, Math.PI),
+          matRoofVault
         );
         rib.position.set(0, wallH, rz);
         rib.scale.set(1, 0.72, 1);
         group.add(rib);
       }
 
-      // Arched multi-pane windows along West entrance facade + "展厅入口" plaque
-      for (const wz of [-6.5, 0, 6.5]) {
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.8), winMat);
-        win.rotation.y = -Math.PI / 2;
-        win.position.set(-sw / 2 - 0.06, 2.0, wz);
-        group.add(win);
+      for (const x of [-5.8, 5.8]) {
+        const window = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.1), winMat);
+        window.position.set(x, 2.24, sd / 2 + 0.07);
+        group.add(window);
       }
-      const domeSignTex = createSignTexture('穹庐艺术中心 · 展厅入口', {
-        width: 512,
-        height: 112,
-        bg: '#2b1f1a',
-        border: '#d97706',
-        color: '#fef3c7',
-        glow: '#f59e0b',
-        fontSize: 38,
-      });
-      const domeSign = new THREE.Mesh(
-        new THREE.PlaneGeometry(5.6, 1.25),
-        new THREE.MeshStandardMaterial({ map: domeSignTex, roughness: 0.6 })
-      );
-      domeSign.rotation.y = -Math.PI / 2;
-      domeSign.position.set(-sw / 2 - 0.12, 4.1, 0);
-      group.add(domeSign);
+
+      for (const [i, wz] of [-22.2, -12.5, -2.8, 6.9, 16.6, 26.3].entries()) {
+        const westBay = addStreetShop(group, {
+          at: [-sw / 2 - 0.016, 0, wz], yaw: -Math.PI / 2,
+          width: i === 3 ? 5.15 : 4.55, height: 2.72,
+          tone: i === 3 ? '#493a31' : '#302c29', awning: i === 3,
+        }, frontageMaterials);
+        if (i === 3) westBay.traverse((mesh) => { if (mesh instanceof THREE.Mesh) registerClick(mesh); });
+      }
+      const domeEntrance = addStreetShop(group, {
+        at: [0, 0, sd / 2 + 0.012], width: 5.45, height: 3.32,
+        tone: '#39312d', name: '穹庐艺术中心', awning: false,
+      }, frontageMaterials);
+      domeEntrance.traverse((mesh) => { if (mesh instanceof THREE.Mesh) registerClick(mesh); });
     } else if (store.style === 'twin_tanks') {
-      // S10: ICONIC Twin 70-Year Rusted Soap Tanks ("天荒地老" & "你烧我燎") + Golden Crown + Surrounding Tank Array!
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(sw + 1, 0.45, sd + 1), matRawConcrete);
-      plinth.position.y = 0.22;
-      plinth.receiveShadow = true;
-      registerClick(plinth);
-      group.add(plinth);
+      // The painted pair and the two tanks behind it make up the four-tank group.
+      for (const [index, tier] of [0, 0.32, 0.62].entries()) {
+        const plinth = new THREE.Mesh(brickBox(sw + 1 - tier, 0.151, sd + 1 - tier, 1.55, 1.55), index === 2 ? matBrickWalk : matStoneTrim);
+        plinth.position.y = 0.075 + index * 0.147;
+        plinth.receiveShadow = true;
+        registerClick(plinth);
+        group.add(plinth);
+      }
 
-      const t1PBR = createRustTankPBR('天荒地老');
-      const t2PBR = createRustTankPBR('你烧我燎');
-      const t1Mat = new THREE.MeshStandardMaterial({
-        map: t1PBR.map,
-        bumpMap: t1PBR.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.56,
-        metalness: 0.58,
+      const twinSpecs = [
+        [-3.2, 10.5, 1, ['天荒', '地老']],
+        [3, 11, 1, ['你烧', '我燎']],
+      ] as const;
+      const tankSteel = matRustSteel.clone();
+      tankSteel.color.setRGB(1.46, 1.26, 1.15);
+      tankSteel.envMapIntensity = 0.69;
+      const displayBacking = new THREE.MeshStandardMaterial({ color: '#443930', roughness: 0.88 });
+      const displayGlass = new THREE.MeshPhysicalMaterial({
+        color: '#b9c9c9', roughness: 0.18, metalness: 0.48,
+        transparent: true, opacity: 0.23, depthWrite: false, envMapIntensity: 0.62,
       });
-      const t2Mat = new THREE.MeshStandardMaterial({
-        map: t2PBR.map,
-        bumpMap: t2PBR.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.56,
-        metalness: 0.58,
-      });
-
-      const twinSpecs: [number, number, number, THREE.Material][] = [
-        [-3.2, 11.2, 1.8, t1Mat],
-        [3.0, 11.8, -1.6, t2Mat],
-      ];
-      twinSpecs.forEach(([tx, th, tz, mat]) => {
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.0, th, 28), mat);
+      const displayCeramics = ['#ae7e80', '#d3b7a0', '#7a885e', '#ad613f', '#bbb4a8'].map((color) =>
+        new THREE.MeshStandardMaterial({ color, roughness: 0.58, metalness: 0.03 }),
+      );
+      twinSpecs.forEach(([tx, th, tz, words]) => {
+        const tank = new THREE.Mesh(scaleUV(new THREE.CylinderGeometry(3, 3, th, 48), 2, 1.15), tankSteel);
         tank.position.set(tx, th / 2 + 0.4, tz);
-        tank.rotation.y = Math.PI * 0.25;
         tank.castShadow = true;
         tank.receiveShadow = true;
         registerClick(tank);
         group.add(tank);
 
-        // Conical weathered roof cap
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(3.15, 1.5, 24), matRustSteel);
-        cap.position.set(tx, th + 1.1, tz);
+        for (const level of [3.1, 5.1, 7.25, 9.35]) {
+          const seam = new THREE.Mesh(new THREE.TorusGeometry(3.005, 0.011, 5, 48), tankSteel);
+          seam.rotation.x = Math.PI / 2;
+          seam.position.set(tx, level, tz);
+          seam.receiveShadow = true;
+          group.add(seam);
+        }
+
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(3.07, 3.07, 0.18, 28), matRustSteel);
+        cap.position.set(tx, th + 0.44, tz);
         cap.castShadow = true;
         group.add(cap);
 
-        // Golden openwork mesh crown collar (布兰兔 twin tank signature!)
-        const crown = new THREE.Mesh(
-          new THREE.CylinderGeometry(3.22, 3.12, 1.35, 16, 1, true),
+        for (const offset of [0.74, 1.02, 1.3, 1.58]) {
+          const rail = new THREE.Mesh(new THREE.TorusGeometry(3.07, 0.035, 6, 32), matBlackSteel);
+          rail.rotation.x = Math.PI / 2;
+          rail.position.set(tx, th + offset, tz);
+          group.add(rail);
+        }
+        for (let i = 0; i < 16; i++) {
+          const angle = i * Math.PI / 8;
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.18, 0.06), matBlackSteel);
+          post.position.set(tx + Math.cos(angle) * 3.07, th + 1.02, tz + Math.sin(angle) * 3.07);
+          group.add(post);
+        }
+
+        const painted = new THREE.Mesh(
+          new THREE.CylinderGeometry(3.025, 3.025, 5.7, 32, 1, true, -1, 2),
           new THREE.MeshStandardMaterial({
-            color: '#facc15',
-            metalness: 0.85,
-            roughness: 0.25,
-            wireframe: true,
-          })
+            map: createPaintedLettering([...words], '#e9e2d3', 1024, 1024), alphaTest: 0.36, roughness: 0.88,
+            transparent: true, depthWrite: false,
+          }),
         );
-        crown.position.set(tx, th + 0.3, tz);
-        group.add(crown);
+        painted.position.set(tx, th * 0.62, tz);
+        painted.receiveShadow = true;
+        group.add(painted);
 
-        // Ground-floor warm illuminated glass display vitrine wrap
-        const glassWrap = new THREE.Mesh(
-          new THREE.CylinderGeometry(3.25, 3.25, 2.6, 20, 1, true),
-          winMat
-        );
-        glassWrap.position.set(tx, 1.7, tz);
-        group.add(glassWrap);
-      });
-
-      // Connecting overhead pipe bridge between twin tanks
-      const linkPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 7.6, 10), matGoldCrown);
-      linkPipe.position.set(0, 9.6, 0.1);
-      linkPipe.rotation.z = Math.PI / 2;
-      linkPipe.rotation.y = -0.45;
-      group.add(linkPipe);
-
-      // Authentic smaller industrial soap tank grid immediately west/south (seen on Google Satellite!)
-      const smallTankMat = new THREE.MeshStandardMaterial({
-        color: '#6b7280',
-        roughness: 0.48,
-        metalness: 0.65,
-      });
-      for (let r = 0; r < 2; r++) {
-        for (let c = 0; c < 4; c++) {
-          const st = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 4.4, 14), smallTankMat);
-          st.position.set(-5.8 + c * 2.2, 2.5, -5.8 - r * 2.2);
-          st.castShadow = true;
-          group.add(st);
+        const display = new THREE.Group();
+        display.position.set(tx, 2.04, tz + 3.075);
+        group.add(display);
+        const displayPart = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
+          const part = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          part.position.set(x, y, z);
+          part.receiveShadow = true;
+          display.add(part);
+        };
+        displayPart(3.19, 1.43, 0.12, 0, 0, -0.58, displayBacking);
+        for (const y of [-0.721, 0.7]) displayPart(3.24, 0.068, 0.8, 0, y, -0.21, matBlackSteel);
+        for (const x of [-1.57, 1.57]) displayPart(0.089, 1.48, 0.8, x, 0, -0.21, matBlackSteel);
+        displayPart(0.045, 1.42, 0.05, 0.18, 0, 0.193, matBlackSteel);
+        displayPart(3.08, 0.045, 0.56, 0, -0.14, -0.19, matStoneTrim);
+        for (let i = 0; i < 12; i++) {
+          const x = (i % 6 - 2.5) * 0.46;
+          const y = i < 6 ? -0.64 : -0.115;
+          const height = 0.13 + (i * 3 % 7) * 0.035;
+          displayPart(0.15 + i % 3 * 0.045, height, 0.16 + i % 2 * 0.06, x, y + height / 2, -0.06 - i % 2 * 0.17, displayCeramics[i % displayCeramics.length]);
         }
-      }
-    } else if (store.style === 'white_towers') {
-      // S04: Twin White Cylindrical Silo Clock Towers ("难得民谣 / 大橙堡")
-      const clockTex = createClockFaceTexture();
-      const clockMat = new THREE.MeshStandardMaterial({ map: clockTex, roughness: 0.35 });
-      const orangeGlowMat = new THREE.MeshStandardMaterial({
-        color: '#fb923c',
-        emissive: new THREE.Color('#f97316'),
-        emissiveIntensity: 0.85,
+        const pane = new THREE.Mesh(new THREE.PlaneGeometry(3.07, 1.39), displayGlass);
+        pane.position.z = 0.19;
+        display.add(pane);
       });
-      neonSignMats.push(orangeGlowMat);
 
-      for (const [tx, th] of [
-        [-2.8, 12.6],
-        [2.8, 11.4],
-      ]) {
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, th, 24), matWhiteStucco);
-        cyl.position.set(tx, th / 2, 0);
-        cyl.castShadow = true;
-        cyl.receiveShadow = true;
-        registerClick(cyl);
-        group.add(cyl);
-
-        const roof = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.65, 0.45, 24), matBlackSteel);
-        roof.position.set(tx, th + 0.2, 0);
-        group.add(roof);
-
-        // Round porthole windows
-        for (const wy of [3.5, 6.8]) {
-          const port = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.22, 16), winMat);
-          port.rotation.x = Math.PI / 2;
-          port.position.set(tx, wy, 2.48);
-          group.add(port);
-        }
+      const doorway = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.45, 0.35), matBlackSteel);
+      doorway.position.set(-0.1, 2.15, 2.24);
+      group.add(doorway);
+      const glassDoor = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 2.58), winMat);
+      glassDoor.position.set(-0.1, 1.9, 2.43);
+      group.add(glassDoor);
+      for (const x of [-0.72, -0.11, 0.51]) {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.047, 2.63, 0.062), matBlackSteel);
+        frame.position.set(x, 1.91, 2.447);
+        group.add(frame);
       }
-
-      // Giant analog clock face on left white tower!
-      const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.2, 24), clockMat);
-      clockFace.rotation.x = Math.PI / 2;
-      clockFace.position.set(-2.8, 10.2, 2.52);
-      group.add(clockFace);
-
-      // Glowing vertical orange circle lightboxes
-      for (let i = 0; i < 3; i++) {
-        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.22, 16), orangeGlowMat);
-        disc.rotation.x = Math.PI / 2;
-        disc.position.set(2.8, 8.8 - i * 1.15, 2.54);
-        group.add(disc);
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.36, 8), matStoneTrim);
+      handle.position.set(-0.26, 1.23, 2.511);
+      group.add(handle);
+      const redPlaque = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.07, 36), matRedTent);
+      redPlaque.rotation.x = Math.PI / 2;
+      redPlaque.scale.set(1.42, 1, 0.87);
+      redPlaque.position.set(-0.17, 5.33, 3.43);
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.088, 1.1), matBlackSteel);
+      bracket.position.set(-0.17, 5.33, 2.89);
+      group.add(bracket);
+      group.add(redPlaque);
+      const plaqueFace = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.43), new THREE.MeshStandardMaterial({
+        map: createSignTexture('郑在爱', { width: 320, height: 132, bg: 'transparent', border: 'transparent', color: '#f5e8da', glow: 'transparent', fontSize: 78 }),
+        alphaTest: 0.32, roughness: 0.77,
+      }));
+      plaqueFace.position.set(-0.17, 5.33, 3.474);
+      group.add(plaqueFace);
+      const centralPanel = new THREE.Mesh(new THREE.BoxGeometry(1.73, 6.65, 0.35), matBlackSteel);
+      centralPanel.position.set(-0.1, 6.35, 2.21);
+      group.add(centralPanel);
+      const shopSign = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 0.62), new THREE.MeshStandardMaterial({
+        map: createSignTexture('布兰兔', {
+          width: 320, height: 128, bg: '#24201c', border: 'transparent', color: '#f0dbb2',
+          glow: 'transparent', fontSize: 70,
+        }),
+        roughness: 0.75,
+      }));
+      shopSign.position.set(-0.1, 4.22, 2.416);
+      group.add(shopSign);
+      const rabbitMat = new THREE.MeshStandardMaterial({ color: '#bd6938', roughness: 0.53 });
+      const sculpture = new THREE.Group();
+      sculpture.position.set(-0.12, 8.4, 2.54);
+      const sculptedParts = [
+        [0, 0.91, 0.05, 0.76, 1.1, 0.53, -0.1],
+        [0.07, -0.18, 0.54, 0.62, 0.59, 0.49, 0.19],
+        [0.41, 0.48, 0.43, 0.18, 0.78, 0.15, -0.32],
+        [-0.26, 0.47, 0.5, 0.16, 0.89, 0.16, 0.36],
+        [0.32, -0.98, 0.46, 0.17, 0.64, 0.16, 0.22],
+        [-0.38, -0.59, 0.30, 0.15, 0.54, 0.16, -0.59],
+      ];
+      const sculptureGeometries = sculptedParts.map(([x, y, z, sx, sy, sz, rotation]) =>
+        new THREE.SphereGeometry(1, 16, 12).scale(sx, sy, sz).rotateZ(rotation).translate(x, y, z),
+      );
+      const rabbit = new THREE.Mesh(mergeGeometries(sculptureGeometries), rabbitMat);
+      rabbit.castShadow = true;
+      registerClick(rabbit);
+      sculpture.add(rabbit);
+      const faceMark = new THREE.MeshStandardMaterial({ color: '#6a3a29', roughness: 0.54 });
+      for (const x of [-0.13, 0.26]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.051, 12, 8), faceMark);
+        eye.scale.set(0.8, 1.45, 0.54);
+        eye.position.set(x, -0.077, 0.99);
+        sculpture.add(eye);
       }
+      group.add(sculpture);
+      sculptureGeometries.forEach((geometry) => geometry.dispose());
 
-      // Connecting skybridge & exterior black steel stair
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.35, 1.8), matBlackSteel);
-      bridge.position.set(0, 6.2, 0);
-      group.add(bridge);
-      const stair = createExteriorStaircase(10.5, matBlackSteel);
-      stair.position.set(-5.8, 0, 0);
-      group.add(stair);
+      // The remaining pair forms a smaller row behind the two painted tanks.
+      for (const x of [-3.3, 3.2]) {
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 7.2, 20), matRustSteel);
+        tank.position.set(x, 3.6, -6);
+        tank.castShadow = true;
+        registerClick(tank);
+        group.add(tank);
+      }
+    } else if (store.style === 'road_market') {
+      const asphalt = addBrickWalkway(group, [0, 0.122, 0], 0, sw, sd, matAsphaltRoad);
+      registerClick(asphalt);
+      for (const [i, x] of [-8.5, 0, 8.5].entries()) {
+        const booth = new THREE.Mesh(new THREE.BoxGeometry(5.75, 3.07, 3.05), matBrickDark);
+        booth.position.set(x, 1.54, -4.3);
+        booth.castShadow = booth.receiveShadow = true;
+        group.add(booth);
+        registerClick(booth);
+        addStreetShop(group, {
+          at: [x, 0, -2.766], width: 5.28, height: 2.6, tone: ['#51433a', '#454b44', '#535555'][i],
+          name: i === 1 ? '追风公路市集' : undefined, openCounter: true,
+        }, frontageMaterials);
+        solidFootprint(x, -4.15, 5.75, 3.42);
+      }
     } else if (store.style === 'long_terracotta') {
       // S08: ICONIC 150m Soviet Pitched-Roof Long Factory Hall (Grey Tile North + Bright Terracotta Red South Roof!)
       const wallH = 4.6;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(sw, wallH, sd), matBrickIvy);
+      const body = new THREE.Mesh(brickBox(sw, wallH, sd), matBrickDark);
       body.position.y = wallH / 2;
       body.castShadow = true;
       body.receiveShadow = true;
@@ -1135,14 +1065,14 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
 
       // North 2/3 dark-grey corrugated pitched roof
       const greyLen = sd * 0.68;
-      const greyRoof = createGableRoof(sw + 0.9, 3.0, greyLen, matRoofGrey);
+      const greyRoof = createGableRoof(sw + 0.9, 3.0, greyLen, matRoofGrey, matBrickDark);
       greyRoof.position.set(0, wallH, -(sd - greyLen) / 2);
       registerClick(greyRoof);
       group.add(greyRoof);
 
       // South 1/3 iconic bright TERRACOTTA / ORANGE-RED pitched roof (unmistakable on satellite!)
       const terraLen = sd * 0.33;
-      const terraRoof = createGableRoof(sw + 0.95, 3.05, terraLen, matRoofTerra);
+      const terraRoof = createGableRoof(sw + 0.95, 3.05, terraLen, matRoofTerra, matBrickDark);
       terraRoof.position.set(0, wallH, (sd - terraLen) / 2);
       registerClick(terraRoof);
       group.add(terraRoof);
@@ -1152,85 +1082,111 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       ridgeVent.position.set(0, wallH + 3.05, 0);
       group.add(ridgeVent);
 
-      // Row of warm industrial storefront windows & awnings along both West & East sides
-      for (let wz = -sd * 0.4; wz <= sd * 0.4; wz += 4.6) {
-        for (const side of [-1, 1]) {
-          const w = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2), winMat);
-          w.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
-          w.position.set(side * (sw / 2 + 0.06), 2.1, wz);
-          group.add(w);
-
-          const awning = new THREE.Mesh(
-            new THREE.BoxGeometry(1.1, 0.14, 3.4),
-            side === -1 ? matRedTent : matBlackSteel
-          );
-          awning.position.set(side * (sw / 2 + 0.55), 3.35, wz);
-          awning.rotation.z = side * -0.25;
-          group.add(awning);
-        }
+      for (const [i, wz] of [-5.3, 0.0, 5.25].entries()) {
+        addStreetShop(group, {
+          at: [-sw / 2 - 0.014, 0, wz], yaw: -Math.PI / 2, width: 4.31,
+          height: i === 1 ? 2.95 : 2.68, tone: ['#414644', '#4a382e', '#575954'][i],
+          awning: i !== 0,
+        }, frontageMaterials);
+      }
+      for (const wz of [-5, 0, 5]) {
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(2.87, 2.0), winMat);
+        w.rotation.y = Math.PI / 2;
+        w.position.set(sw / 2 + 0.064, 2.65, wz);
+        group.add(w);
       }
     } else if (store.style === 'zhuque_market') {
-      // S03: 朱雀红篷夜市广场 (Rows of red-canopy food tents + warm glowing counters + string bulbs)
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.3, sd), matTimberDeck);
-      deck.position.y = 0.15;
-      deck.receiveShadow = true;
+      const marketPalette = ['#d0c8b6', '#907f6a', '#c9c2ae', '#b8a592'];
+      const deck = addBrickWalkway(group, [0, 0.129, 0], 0, sw, sd, matRawConcrete);
       registerClick(deck);
-      group.add(deck);
+      const fabric = marketPalette.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.95 }));
+      const foodLamps = new THREE.MeshStandardMaterial({
+        color: '#f5e8b4', emissive: '#ffb56a', emissiveIntensity: 0.23, roughness: 0.52,
+      });
+      neonSignMats.push(foodLamps);
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < 5; col++) {
+          const tx = -sw * 0.36 + col * (sw * 0.18);
+          const tz = row === 0 ? -4.6 : 4.6;
+          const shade = fabric[(row * 2 + col) % fabric.length];
+          const stall = new THREE.Group();
+          stall.position.set(tx, 0.135, tz);
+          stall.rotation.y = row === 0 ? 0 : Math.PI;
+          group.add(stall);
 
-      for (let r = 0; r < 2; r++) {
-        for (let c = 0; c < 4; c++) {
-          const tx = -sw * 0.36 + c * (sw * 0.24);
-          const tz = -sd * 0.25 + r * (sd * 0.5);
-          const tent = new THREE.Group();
-          tent.position.set(tx, 0.3, tz);
-
-          for (const px of [-1.3, 1.3]) {
-            for (const pz of [-1.2, 1.2]) {
-              const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.5, 6), matBlackSteel);
-              pole.position.set(px, 1.25, pz);
-              tent.add(pole);
+          const roof = createGableRoof(3.62, 0.43, 2.78, shade, shade);
+          roof.position.y = 2.46;
+          registerClick(roof);
+          stall.add(roof);
+          for (const x of [-1.6, 1.6]) {
+            for (const z of [-1.27, 1.22]) {
+              const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 2.55, 8), matBlackSteel);
+              pole.position.set(x, 1.275, z);
+              stall.add(pole);
             }
           }
-          const roof = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.0, 4), matRedTent);
-          roof.rotation.y = Math.PI / 4;
-          roof.position.y = 2.95;
-          roof.castShadow = true;
-          registerClick(roof);
-          tent.add(roof);
-
-          const counter = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.05, 0.9), winMat);
-          counter.position.set(0, 0.55, 0);
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(2.85, 1.02, 0.7), col % 2 === 0 ? matTimberDeck : matBlackSteel);
+          counter.position.set(0, 0.51, 0.5);
+          counter.castShadow = true;
           registerClick(counter);
-          tent.add(counter);
+          stall.add(counter);
 
-          group.add(tent);
+          const surface = new THREE.Mesh(new THREE.BoxGeometry(3.02, 0.055, 0.89), matRawConcrete);
+          surface.position.set(0, 1.04, 0.5);
+          stall.add(surface);
+          for (const x of [-0.75, -0.26, 0.24, 0.79]) {
+            const tray = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.24), matBlackSteel);
+            tray.position.set(x, 1.094, 0.65);
+            stall.add(tray);
+          }
+          const lip = new THREE.Mesh(new THREE.BoxGeometry(3.53, 0.21, 0.052), shade);
+          lip.position.set(0, 2.34, 1.368);
+          stall.add(lip);
+          const lightBar = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.037, 0.048), foodLamps);
+          lightBar.position.set(0, 2.365, 0.93);
+          stall.add(lightBar);
+          solidFootprint(tx, tz + (row === 0 ? 0.5 : -0.5), 2.85, 0.73);
         }
       }
 
-      // Glowing night market neon sign
-      const nmTex = createSignTexture('朱雀市集 · 烟囱烤场', {
-        width: 512,
-        height: 112,
-        bg: '#7f1d1d',
-        border: '#fbbf24',
-        color: '#fef08a',
-        glow: '#f97316',
-        fontSize: 42,
+      const banner = createSignTexture('朱雀市集', {
+        width: 630, height: 206, bg: '#473230', border: '#a77c59', color: '#ffe1a4',
+        glow: 'transparent', fontSize: 100, subtext: 'PHOENIX MARKET',
       });
-      const nmMat = new THREE.MeshStandardMaterial({
-        map: nmTex,
-        emissiveMap: nmTex,
-        emissive: new THREE.Color('#ff7a1a'),
-        emissiveIntensity: 0.75,
+      const bannerMat = new THREE.MeshStandardMaterial({
+        map: banner, emissiveMap: banner, emissive: '#de9c66', emissiveIntensity: 0.25,
       });
-      neonSignMats.push(nmMat);
-      const nmBoard = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.35, 0.25), nmMat);
-      nmBoard.position.set(0, 4.6, sd / 2 - 0.5);
-      group.add(nmBoard);
+      neonSignMats.push(bannerMat);
+      const bannerBoard = new THREE.Mesh(new THREE.PlaneGeometry(4.18, 1.31), bannerMat);
+      bannerBoard.position.set(-8.98, 2.52, 8.32);
+      const bannerStand = new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.39, 0.12), matBlackSteel);
+      bannerStand.position.set(-8.98, 2.52, 8.249);
+      registerClick(bannerBoard);
+      group.add(bannerStand, bannerBoard);
+      for (const x of [-10.97, -6.99]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.070, 0.084, 3.31, 9), matBlackSteel);
+        post.position.set(x, 1.655, 8.25);
+        group.add(post);
+        solidFootprint(x, 8.25, 0.25, 0.25);
+      }
+
+      const cable = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-11, 4.17, -5.4), new THREE.Vector3(-5.5, 3.74, 0),
+        new THREE.Vector3(0.0, 4.05, 4.3), new THREE.Vector3(5.9, 3.75, 0),
+        new THREE.Vector3(11.3, 4.17, -5.2),
+      ]);
+      const strand = new THREE.Mesh(new THREE.TubeGeometry(cable, 34, 0.014, 5, false), matBlackSteel);
+      group.add(strand);
+      for (let i = 1; i < 27; i++) {
+        const glassBulb = new THREE.Mesh(new THREE.SphereGeometry(0.043, 8, 6), foodLamps);
+        glassBulb.position.copy(cable.getPointAt(i / 27));
+        glassBulb.position.y -= 0.064;
+        group.add(glassBulb);
+      }
     } else if (store.style === 'redbrick_tower') {
       // S02: 4-Story Red-Brick Soviet Building + Adjacent 4-Tier Open Raw-Concrete Process Tower ("山7/山8")!
       const mainH = sh;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(sw * 0.72, mainH, sd), matBrickTall);
+      const body = new THREE.Mesh(brickBox(sw * 0.72, mainH, sd), matBrickDark);
       body.position.set(sw * 0.14, mainH / 2, 0);
       body.castShadow = true;
       body.receiveShadow = true;
@@ -1250,6 +1206,12 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
           group.add(w);
         }
       }
+
+      const museumEntrance = addStreetShop(group, {
+        at: [-sw * 0.22 - 0.013, 0, 4.75], yaw: -Math.PI / 2, width: 4.6, height: 2.78,
+        name: '香皂博物馆', tone: '#483732', awning: true,
+      }, frontageMaterials);
+      museumEntrance.traverse((mesh) => { if (mesh instanceof THREE.Mesh) registerClick(mesh); });
 
       // Adjacent 4-tier open raw-concrete process tower on west side!
       const towerX = -sw * 0.36;
@@ -1271,62 +1233,85 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       stair.position.set(sw * 0.55, 0, 0);
       group.add(stair);
     } else if (store.style === 'coffee_alley') {
-      // S07: 荒荒岛咖啡红砖小店排 + 彩色门头 + "酒馆/茶/禅"木质挂牌 + 外摆伞桌!
-      const body = new THREE.Mesh(new THREE.BoxGeometry(sw, sh * 0.72, sd), matBrickIvy);
+      // Coffee storefronts meet the retained brick hall at the east eave.
+      const body = new THREE.Mesh(brickBox(sw, sh * 0.72, sd), matBrickDark);
       body.position.y = (sh * 0.72) / 2;
       body.castShadow = true;
       body.receiveShadow = true;
       registerClick(body);
       group.add(body);
 
-      const roof = createGableRoof(sw + 0.8, sh * 0.42, sd + 0.6, matRoofTerra);
+      const roof = createGableRoof(sw + 0.8, sh * 0.42, sd + 0.6, matRoofTerra, matBrickDark);
       roof.position.y = sh * 0.72;
       group.add(roof);
+      const eave = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.128, sd + 0.55), matBlackSteel);
+      eave.position.set(sw / 2 + 0.32, sh * 0.72 - 0.01, 0);
+      eave.castShadow = true;
+      group.add(eave);
+      for (const z of [-sd / 2 + 0.17, sd / 2 - 0.17]) {
+        const downpipe = new THREE.Mesh(new THREE.CylinderGeometry(0.057, 0.062, sh * 0.69, 8), matBlackSteel);
+        downpipe.position.set(sw / 2 + 0.11, sh * 0.36, z);
+        group.add(downpipe);
+      }
 
-      // Colorful pop-in boutique facades along East alley-facing front
-      const shopPalette = ['#0f766e', '#b45309', '#be123c'];
-      const plaques = ['咖 啡', '茶', '酒 馆'];
-      for (let i = 0; i < 3; i++) {
-        const pz = -sd * 0.32 + i * (sd * 0.32);
-        const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(0.35, 3.1, 3.8),
-          new THREE.MeshStandardMaterial({ color: shopPalette[i], roughness: 0.65 })
-        );
-        frame.position.set(sw / 2 + 0.12, 1.65, pz);
-        group.add(frame);
-
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.1), winMat);
-        win.rotation.y = Math.PI / 2;
-        win.position.set(sw / 2 + 0.32, 1.65, pz);
-        group.add(win);
-
-        // Wooden hanging sign plaque
-        const pTex = createSignTexture(plaques[i], {
-          width: 192,
-          height: 96,
-          bg: '#451a03',
-          border: '#d97706',
-          color: '#fef3c7',
-          glow: '#f59e0b',
-          fontSize: 48,
-        });
-        const sign = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 0.72, 1.35),
-          new THREE.MeshStandardMaterial({ map: pTex, roughness: 0.65 })
-        );
-        sign.position.set(sw / 2 + 0.85, 3.3, pz);
-        group.add(sign);
-
-        // Patio umbrella & table outside shopfront (kept cozy against facade, clear of alley!)
-        const umb = createPatioUmbrella(i === 1 ? '#dc2626' : '#d97706', matTimberDeck);
-        umb.position.set(sw / 2 + 1.65, 0, pz);
-        group.add(umb);
-        obstacleCircles.push({ cx: sx + sw / 2 + 1.65, cz: sz + pz, r: 0.72 });
+      // Coffee frontage, with the documented street name kept on its main bay.
+      for (const [i, pz] of [-9.6, -0.5, 8.7].entries()) {
+        const shop = addStreetShop(group, {
+          at: [sw / 2 + 0.015, 0, pz], yaw: Math.PI / 2, width: i === 2 ? 6.15 : 5.55,
+          height: 2.65, tone: ['#4c4c42', '#305047', '#263e3b'][i],
+          name: i === 2 ? '荒荒岛咖啡街' : undefined,
+          openCounter: i === 1, awning: i !== 0, showcase: shopShowcase,
+        }, frontageMaterials);
+        shop.traverse((mesh) => { if (mesh instanceof THREE.Mesh) registerClick(mesh); });
+      }
+      const terrace = addBrickWalkway(group, [sw / 2 + 0.80, 0.137, -4], Math.PI / 2, 19.5, 1.6, matTimberDeck);
+      terrace.name = '咖啡街门口铺地';
+      const chalkboard = new THREE.Group();
+      chalkboard.position.set(sw / 2 + 1.11, 0.14, 13.3);
+      chalkboard.rotation.y = Math.PI / 2 + 0.19;
+      const menuFace = new THREE.MeshStandardMaterial({
+        map: createSignTexture('咖啡', { width: 288, height: 400, bg: '#263129', border: '#c49865', color: '#e8dfc7', glow: 'transparent', subtext: 'COFFEE', fontSize: 74 }),
+        roughness: 0.91,
+      });
+      for (const side of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.76, 0.036), matTimberDeck);
+        leg.rotation.x = -side * 0.245;
+        leg.position.set(0, 0.38, side * 0.091);
+        leg.castShadow = true;
+        chalkboard.add(leg);
+        const label = new THREE.Mesh(new THREE.PlaneGeometry(0.49, 0.61), menuFace);
+        label.rotation.set(-0.245, side < 0 ? Math.PI : 0, 0, 'YXZ');
+        label.position.set(0, 0.41, side * 0.109);
+        chalkboard.add(label);
+      }
+      group.add(chalkboard);
+      obstacleCircles.push({ cx: sx + sw / 2 + 1.11, cz: sz + 13.3, r: 0.3 });
+      for (const [i, pz] of [-10.7, -2.8].entries()) {
+        const umbrella = createPatioUmbrella(i === 0 ? '#84745b' : '#988972', matTimberDeck);
+        umbrella.position.set(sw / 2 + 1.53, 0.12, pz);
+        group.add(umbrella);
+        obstacleCircles.push({ cx: sx + sw / 2 + 1.53, cz: sz + pz, r: 0.66 });
+      }
+      for (const z of [-14.0, 3.1, 12.18]) {
+        const planters = new THREE.Group();
+        planters.position.set(sw / 2 + 1.16, 0.12, z);
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.286, 0.21, 0.41, 14), matStoneTrim);
+        pot.position.y = 0.205;
+        pot.castShadow = true;
+        planters.add(pot);
+        for (const angle of [0, 1.08, 2.16]) {
+          const leaves = new THREE.Mesh(new THREE.PlaneGeometry(0.93, 0.72), matLeafBough);
+          leaves.rotation.y = angle;
+          leaves.position.y = 0.64;
+          planters.add(leaves);
+        }
+        group.add(planters);
+        obstacleCircles.push({ cx: sx + sw / 2 + 1.16, cz: sz + z, r: 0.3 });
       }
     } else if (store.style === 'craft_workshop') {
       // S09: Soviet Sawtooth Red-Brick Craft Workshop with Arched Windows + Black Steel Exterior Stair!
       const wallH = sh * 0.74;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(sw, wallH, sd), matBrickIvy);
+      const body = new THREE.Mesh(brickBox(sw, wallH, sd), matBrickDark);
       body.position.y = wallH / 2;
       body.castShadow = true;
       body.receiveShadow = true;
@@ -1336,7 +1321,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       // 3 parallel Soviet sawtooth roof ridges
       const toothLen = sd / 3;
       for (let i = 0; i < 3; i++) {
-        const gRoof = createGableRoof(toothLen, sh * 0.36, sw + 0.5, matRoofGrey);
+        const gRoof = createGableRoof(toothLen, sh * 0.36, sw + 0.5, matRoofGrey, matBrickDark);
         gRoof.rotation.y = Math.PI / 2;
         gRoof.position.set(0, wallH, -sd / 2 + toothLen * (i + 0.5));
         registerClick(gRoof);
@@ -1350,6 +1335,10 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
         group.add(w);
       }
 
+      addStreetShop(group, {
+        at: [-sw / 2 - 0.014, 0, 0], yaw: -Math.PI / 2, width: 4.45,
+        height: 2.66, tone: '#39372e', awning: true,
+      }, frontageMaterials);
       const stair = createExteriorStaircase(wallH, matBlackSteel);
       stair.position.set(0, 0, sd / 2 + 1.1);
       stair.rotation.y = Math.PI / 2;
@@ -1363,6 +1352,10 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       registerClick(body);
       group.add(body);
 
+      addStreetShop(group, {
+        at: [sw / 2 + 0.014, 0, 3.9], yaw: Math.PI / 2, width: 4.36,
+        height: 2.53, tone: '#494e4d', awning: false,
+      }, frontageMaterials);
       const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(sw + 0.4, 0.5, sd + 0.4), matBlackSteel);
       roofTrim.position.y = sh + 0.25;
       group.add(roofTrim);
@@ -1381,14 +1374,14 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     } else {
       // S12: Rail-side Soviet Red-Brick Photo & Heritage Studio
       const wallH = sh * 0.72;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(sw, wallH, sd), matBrickClassic);
+      const body = new THREE.Mesh(brickBox(sw, wallH, sd), matBrickClassic);
       body.position.y = wallH / 2;
       body.castShadow = true;
       body.receiveShadow = true;
       registerClick(body);
       group.add(body);
 
-      const roof = createGableRoof(sw + 0.7, sh * 0.42, sd + 0.6, matRoofTerra);
+      const roof = createGableRoof(sw + 0.7, sh * 0.42, sd + 0.6, matRoofTerra, matBrickDark);
       roof.position.y = wallH;
       group.add(roof);
 
@@ -1426,7 +1419,9 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       })
     );
     congRing.rotation.x = -Math.PI / 2;
-    congRing.position.set(store.entrancePos[0] - sx, 0.28, store.entrancePos[2] - sz);
+    const entranceOffset = new THREE.Vector3(store.entrancePos[0] - sx, 0, store.entrancePos[2] - sz);
+    entranceOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), -group.rotation.y);
+    congRing.position.set(entranceOffset.x, 0.28, entranceOffset.z);
     group.add(congRing);
     storeCongestionRings[store.id] = congRing;
 
@@ -1434,7 +1429,7 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
       new THREE.CylinderGeometry(0.48, 0.48, 1, 12),
       new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.88 })
     );
-    qBar.position.set(store.entrancePos[0] - sx, 0.5, store.entrancePos[2] - sz);
+    qBar.position.set(entranceOffset.x, 0.5, entranceOffset.z);
     qBar.visible = false;
     group.add(qBar);
     storeQueueBars[store.id] = qBar;
@@ -1445,118 +1440,113 @@ export function buildOilFactoryWorld(scene: THREE.Scene): BuiltWorldHandles {
     aoShadow.position.y = 0.13;
     group.add(aoShadow);
 
-    // Register exact solid building, deck, tent, staircase & tank-array collision boxes
-    if (store.style === 'zz_wall') {
-      obstacleBoxes.push({ cx: sx - 0.8, cz: sz - 0.9, hw: 7.4, hd: 3.1 });
-    } else if (store.style === 'silos_culvert') {
-      obstacleBoxes.push({ cx: sx - 0.9, cz: sz, hw: 6.2, hd: 9.6 });
-    } else if (store.style === 'redbrick_tower') {
-      obstacleBoxes.push({ cx: sx + 0.8, cz: sz, hw: 7.8, hd: 5.6 });
-    } else if (store.style === 'white_towers') {
-      obstacleBoxes.push({ cx: sx - 0.6, cz: sz, hw: 6.1, hd: 3.2 });
-    } else if (store.style === 'long_terracotta') {
-      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.6, hd: sd * 0.5 + 0.2 });
-    } else if (store.style === 'craft_workshop') {
-      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.1, hd: sd * 0.5 + 0.1 });
-      obstacleBoxes.push({ cx: sx, cz: sz + sd * 0.5 + 1.1, hw: 2.5, hd: 1.1 });
-    } else if (store.style === 'twin_tanks') {
-      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.5, hd: sd * 0.5 + 0.5 });
-      obstacleBoxes.push({ cx: sx - 2.5, cz: sz - 6.9, hw: 4.3, hd: 2.0 });
-    } else if (store.style === 'chimney_hall') {
-      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.1, hd: sd * 0.5 + 0.1 });
-      obstacleBoxes.push({ cx: sx + sw * 0.5 + 0.85, cz: sz, hw: 1.0, hd: 2.5 });
-    } else {
-      obstacleBoxes.push({ cx: sx, cz: sz, hw: sw * 0.5 + 0.1, hd: sd * 0.5 + 0.1 });
+    if (store.style === 'zz_wall') solidFootprint(0, 0, sw, 1.8);
+    else if (store.style !== 'zhuque_market' && store.style !== 'road_market' && store.style !== 'silos_culvert') {
+      solidFootprint(0, 0, sw + 0.3, sd + 0.3);
     }
-
+    if (store.style === 'twin_tanks') {
+      obstacleBoxes.push({ cx: sx, cz: sz - 6, hw: 5.8, hd: 2.5 });
+    }
     scene.add(group);
     const [ox, oy, oz] = store.labelOffset ?? [0, 0, 0];
     storeLabelAnchors[store.id] = new THREE.Vector3(sx + ox, sh + 2.2 + oy, sz + oz);
   }
 
-  // ==================== LUSH SYCAMORE TREES (STRICTLY ON SIDEWALK CURBS), PRAYER FLAGS & STREETLAMPS ====================
-  const treeCoords: [number, number, number][] = [
-    // East Main Boulevard sidewalk curb (x = 9.0 & 18.2 -> 4.5m clear of x = 13.5 center!)
-    [9.0, 41, 1.05], [18.2, 40, 1.02], [9.0, 26, 1.0], [9.0, 18, 1.02],
-    [9.0, 1, 1.0], [9.0, -9, 0.98], [18.2, -23, 1.02], [9.0, -25, 0.96],
-    // West Alley sidewalk curb (x = -28.8 -> 3.8m clear of x = -25.0 center & clear of all doorways!)
-    [-28.8, 23, 1.05], [-28.8, 3, 1.02], [-28.8, -4, 1.0], [-28.8, -23, 1.02],
-    // Railway Tree Buffer & Outer Perimeter
-    [-43, 18, 1.18], [-44, 4, 1.15], [-44, -12, 1.18], [-45, -28, 1.15],
-    [-16, 43, 1.05], [24, 40, 1.08], [36, 24, 1.05], [36, -22, 1.05], [-10, -43, 1.08],
+  const treeCoords: SitePoint[] = [
+    [313, 606], [318, 576], [318, 547], [329, 676], [420, 671], [466, 663],
+    [548, 626], [563, 617], [585, 618], [628, 614], [656, 610], [668, 606],
+    [719, 594], [702, 582], [592, 780], [641, 785],
+    [435, 460], [450, 440], [478, 437], [695, 472], [757, 657], [835, 655],
   ];
-  treeCoords.forEach(([tx, tz, sc], idx) => {
-    const tree = createSycamoreTree(sc, idx, matTrunk, matRawConcrete, matLeafBough);
-    tree.position.set(tx, 0, tz);
-    scene.add(tree);
-    obstacleCircles.push({ cx: tx, cz: tz, r: 0.95 });
+  const pedestrianSegments: [number[], number[]][] = STREET_EDGES.map(({ from, to }) => [waypoints.get(from)!, waypoints.get(to)!]);
+  for (const store of STORES) {
+    const access = waypoints.get(store.waypointId);
+    if (access) pedestrianSegments.push([access, store.entrancePos]);
+  }
+  const vegetationBands: [SitePoint, SitePoint, number][] = [
+    [[249, 510], [337, 516], 6], [[522, 552], [524, 624], 6],
+    [[547, 591], [707, 604], 14], [[500, 685], [589, 753], 10],
+    [[426, 746], [483, 855], 9], [[684, 735], [727, 763], 6],
+    [[181, 361], [270, 474], 10], [[468, 267], [469, 422], 12],
+    [[721, 233], [773, 409], 12], [[856, 457], [941, 600], 10],
+    [[701, 25], [1257, 930], 67], [[6, 484], [338, 1025], 39],
+    [[597, 935], [1182, 679], 36],
+  ];
+  for (const [band, [[east, south], [endEast, endSouth], count]] of vegetationBands.entries()) {
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.5) / count;
+      const scatter = Math.sin(i * 2.49 + band * 1.71);
+      const point: SitePoint = [
+        THREE.MathUtils.lerp(east, endEast, t) + scatter * 9,
+        THREE.MathUtils.lerp(south, endSouth, t) + Math.cos(i * 2.3 + band) * 9,
+      ];
+      const [x, , z] = sitePosition(point);
+      if (band === 10 && Math.abs((x - railStart[0]) * railDz - (z - railStart[2]) * railDx) / railLength < 13) continue;
+      if (obstacleBoxes.some((box) => Math.abs(x - box.cx) < box.hw + 2.2 && Math.abs(z - box.cz) < box.hd + 2.2)) continue;
+      if (obstacleCircles.some((circle) => Math.hypot(x - circle.cx, z - circle.cz) < circle.r + 2.2)) continue;
+      if (treeCoords.some(([px, pz]) => Math.hypot(point[0] - px, point[1] - pz) < 6.7)) continue;
+      const tooClose = pedestrianSegments.some(([a, b]) => {
+        const dx = b[0] - a[0];
+        const dz = b[2] - a[2];
+        const t = THREE.MathUtils.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        return Math.hypot(x - a[0] - t * dx, z - a[2] - t * dz) < 3.3;
+      });
+      if (!tooClose) treeCoords.push(point);
+    }
+  }
+
+  const prototypeTree = createSycamoreTree(1, 0, matTrunk, matStoneTrim, matLeafBough);
+  prototypeTree.updateMatrixWorld(true);
+  const placement = new THREE.Object3D();
+  const treeMatrices = treeCoords.map((point, index) => {
+    const [x, y, z] = sitePosition(point);
+    const size = 1.55 + (index % 9) * 0.126;
+    placement.position.set(x, y, z);
+    placement.rotation.y = index * 2.39996;
+    placement.scale.set(size, size * (0.92 + (index % 5) * 0.055), size);
+    placement.updateMatrix();
+    obstacleCircles.push({ cx: x, cz: z, r: 1 });
+    return placement.matrix.clone();
   });
-
-  // Colorful Tibetan-style Prayer Flags / Bunting Strings across alleys (seen in Douyin slide 12!)
-  const flagColors = ['#ef4444', '#f59e0b', '#3b82f6', '#10b981', '#f8fafc'];
-  const flagSpans: [[number, number, number], [number, number, number]][] = [
-    [[-29, 5.2, 18], [-21, 5.2, 12]],
-    [[-29, 5.2, 10], [-21, 5.2, 4]],
-    [[-29, 5.2, 2], [-21, 5.2, -4]],
-    [[8, 5.8, 22], [19, 5.8, 18]],
-    [[8, 5.8, 8], [19, 5.8, 4]],
-  ];
-  for (const [p1, p2] of flagSpans) {
-    const v1 = new THREE.Vector3(...p1);
-    const v2 = new THREE.Vector3(...p2);
-    for (let i = 1; i <= 11; i++) {
-      const t = i / 12;
-      const pos = v1.clone().lerp(v2, t);
-      pos.y -= Math.sin(t * Math.PI) * 0.65; // Natural catenary sag
-      const flag = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.45, 0.52),
-        new THREE.MeshStandardMaterial({
-          color: flagColors[i % flagColors.length],
-          side: THREE.DoubleSide,
-          roughness: 0.75,
-        })
-      );
-      flag.position.copy(pos);
-      flag.rotation.y = Math.atan2(v2.x - v1.x, v2.z - v1.z);
-      scene.add(flag);
-    }
+  for (const part of prototypeTree.children) {
+    if (!(part instanceof THREE.Mesh)) continue;
+    const batch = new THREE.InstancedMesh(part.geometry, part.material, treeMatrices.length);
+    batch.castShadow = part.castShadow;
+    batch.receiveShadow = part.receiveShadow;
+    const matrix = new THREE.Matrix4();
+    const shade = new THREE.Color();
+    treeMatrices.forEach((tree, index) => {
+      batch.setMatrixAt(index, matrix.multiplyMatrices(tree, part.matrixWorld));
+      if (part.material === matLeafBough) batch.setColorAt(index, shade.setScalar(0.72 + (index % 7) * 0.075));
+    });
+    scene.add(batch);
   }
 
-  // Warm Festoon Fairy-Light Garlands & Vintage Streetlamps (active at dusk & night)
-  const fairyBulbMat = new THREE.MeshBasicMaterial({ color: '#ffdf85' });
-  for (let z = -34; z <= 42; z += 5.5) {
-    for (let x = 9.5; x <= 17.5; x += 2.0) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), fairyBulbMat);
-      b.position.set(x, 5.5 - Math.abs(x - 13.5) * 0.08, z);
-      nightGlowGroup.add(b);
-    }
-  }
-  // Vintage warm glowing streetlamp globes strictly on sidewalk curbs
-  const lampPositions: [number, number][] = [
-    [9.4, 30], [18.0, 20], [9.4, 4], [18.0, -12], [9.4, -29], [-12, -18.2], [-28.4, 17], [-28.4, -8],
-  ];
+  buildStreetFixtures(scene, {
+    steel: matBlackSteel, stone: matStoneTrim, timber: matTimberDeck, leaves: matLeafBough, rust: matRustSteel,
+  }, obstacleBoxes, obstacleCircles);
+
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: '#ffe49e' });
-  for (const [lx, lz] of lampPositions) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.4, 8), matBlackSteel);
-    pole.position.set(lx, 2.7, lz);
+  const lampPositions: SitePoint[] = [
+    [321, 678], [375, 671], [429, 657], [482, 660], [548, 646], [594, 641],
+    [659, 636], [711, 634], [605, 788], [553, 729], [787, 648], [447, 486],
+  ];
+  for (const point of lampPositions) {
+    const [x, , z] = sitePosition(point);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.8, 8), matBlackSteel);
+    pole.position.set(x, 2.4, z);
     scene.add(pole);
-    obstacleCircles.push({ cx: lx, cz: lz, r: 0.35 });
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), lampHeadMat);
-    globe.position.set(lx, 5.55, lz);
+    obstacleCircles.push({ cx: x, cz: z, r: 0.22 });
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.27, 10, 10), lampHeadMat);
+    globe.position.set(x, 4.95, z);
     nightGlowGroup.add(globe);
   }
-  // 4 strategic warm area point lights along key plazas for soft evening pools (GPU friendly!)
-  const poolCoords: [number, number, number][] = [
-    [14, 8, 16], // Five Silos & Culvert Plaza
-    [2, 8, -32], // Zhuque Night Market
-    [2, 9, -4],  // Twin Soap Tanks
-    [-25, 7, 6], // Coffee Alley
-  ];
-  for (const [px, py, pz] of poolCoords) {
-    const pl = new THREE.PointLight('#ffaa4c', 0, 36, 1.5);
-    pl.position.set(px, py, pz);
-    scene.add(pl);
-    streetLampLights.push(pl);
+
+  for (const point of [[391, 703], [653, 752], [450, 625], [279, 619], [801, 645]] as SitePoint[]) {
+    const light = new THREE.PointLight('#ffaa4c', 0, 38, 1.5);
+    light.position.set(...sitePosition(point, 8));
+    scene.add(light);
+    streetLampLights.push(light);
   }
 
   return {
